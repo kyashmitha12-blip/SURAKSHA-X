@@ -1,0 +1,14 @@
+target/
+*.class
+*.log
+.env
+.env.*
+!.env.example
+firmware/esp32_suraksha_x/secrets.h
+firmware/esp32_suraksha_x/config.h
+suraksha-web-dashboard/node_modules/
+suraksha-web-dashboard/dist/
+.idea/
+*.iml
+.vscode/
+.DS_Store
