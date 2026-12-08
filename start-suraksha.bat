@@ -63,6 +63,12 @@ if "!SURAKSHA_DASHBOARD_PASSWORD!"=="" (
     set "SURAKSHA_DASHBOARD_PASSWORD=!INPUT_DASH_PASS!"
     powershell -NoProfile -Command "[IO.File]::AppendAllText('.env', 'SURAKSHA_DASHBOARD_PASSWORD=' + $env:SURAKSHA_DASHBOARD_PASSWORD + [Environment]::NewLine)"
 )
+powershell -NoProfile -Command "if($env:SURAKSHA_DASHBOARD_PASSWORD.Length -lt 12 -or $env:SURAKSHA_DASHBOARD_PASSWORD -match '(?i)^(change_me|changeme|paste_|replace_)' -or $env:SURAKSHA_DASHBOARD_PASSWORD -match '(?i)placeholder'){ exit 1 }"
+if errorlevel 1 (
+    echo [ERROR] Dashboard password must be at least 12 characters and must not be a placeholder.
+    pause
+    exit /b 1
+)
 
 :: 4. Check MySQL Service
 sc query MySQL80 | findstr "RUNNING" >nul 2>&1
