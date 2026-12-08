@@ -56,7 +56,7 @@ Open:
 
 The dashboard is served by nginx, which proxies `/api/` and `/actuator/` to `backend:8080`. Keep the dashboard on the same origin; do not set `VITE_API_BASE_URL`. MySQL is private to the Compose network and persists in the `suraksha-x_mysql-data` volume.
 
-Before the first start, set `SURAKSHA_DASHBOARD_USER` and `SURAKSHA_DASHBOARD_PASSWORD` in `.env`. The web dashboard now shows a sign-in form and sends those credentials only to the backend; they are not compiled into the React site. If both variables are empty, the backend keeps all dashboard and buzzer APIs locked (HTTP 401).
+`SURAKSHA_DASHBOARD_USER` and `SURAKSHA_DASHBOARD_PASSWORD` are optional for viewing: the web dashboard is public read-only and loads status, sensor readings, alerts and history without a sign-in screen. Set both variables to unlock operator actions (buzzer, alert acknowledgement, threshold edits, simulation/serial controls) through the API. If both are empty, those actions stay locked (HTTP 401) while reads remain public.
 
 **Shutdown**
 
@@ -83,7 +83,7 @@ notepad .env
 
 - `.env`, `firmware/esp32_suraksha_x/secrets.h` and `firmware/esp32_suraksha_x/config.h` are ignored by git. Never commit real passwords, Wi-Fi details, phone numbers or Twilio tokens.
 - Compose variables: `MYSQL_DATABASE`, `MYSQL_APP_USER`, `MYSQL_APP_PASSWORD`, `MYSQL_ROOT_PASSWORD`, plus optional `BACKEND_PORT` / `WEB_PORT` if 8080 or 3000 is already taken.
-- Dashboard login: `SURAKSHA_DASHBOARD_USER` and `SURAKSHA_DASHBOARD_PASSWORD` are read only by the backend. They are required for dashboard reads, alerts, thresholds, simulation/serial controls and the buzzer API. They are never passed to the Vite build or GitHub Pages.
+- Dashboard login: `SURAKSHA_DASHBOARD_USER` and `SURAKSHA_DASHBOARD_PASSWORD` are read only by the backend. They are optional for the public read-only dashboard and are required only for data-changing actions: alert acknowledgement, threshold updates, simulation/serial controls and the buzzer API. They are never passed to the Vite build or GitHub Pages.
 - Device auth: `SURAKSHA_DEVICE_TOKEN` protects `/api/v1/device/telemetry`, `/api/v1/device/commands*`, and (when set) the legacy `/api/v1/sensors/readings` ingestion route. Generate it with `openssl rand -hex 32`.
 - Placeholder defaults (for example `change_me`) exist only so a first local `docker compose up --build` succeeds; replace them in `.env`.
 - Twilio/SMS settings are passed through unchanged from `.env`; dry-run remains the default. Docker does not add or alter SMS behaviour.
@@ -111,13 +111,14 @@ Vite serves http://localhost:5173 and proxies `/api` to `http://localhost:8080`.
 
 ### Railway Free + GitHub Pages (requested setup)
 
-Status: **prepared, not deployed.** The React dashboard is built for the GitHub Pages repository path, the Spring Boot backend and MySQL are prepared for Railway, and MySQL stays on Railway's private network. Both external steps require your Railway account and GitHub Pages settings.
+Status: **deployed** on Railway Free with the dashboard on GitHub Pages. The React dashboard is built for the GitHub Pages repository path, the Spring Boot backend and MySQL run on Railway, and MySQL stays on Railway's private network.
 
 - Dashboard build: `VITE_BASE_PATH=/SURAKSHA-X/`, `VITE_API_BASE_URL=https://<backend>.up.railway.app`; the local Docker dashboard still uses same-origin `/api`. No username, password or device token is placed in the Pages build.
+- Dashboard access: public and read-only. The Pages site opens without a sign-in screen and loads status, readings, alerts and history from the Railway backend. Buzzer and other action controls are not shipped in the public build.
 - Backend: honors Railway's injected `PORT`, allows CORS only from `https://kyashmitha12-blip.github.io`, and keeps the device-token filter on the ESP32 paths.
 - Deploy workflow: [`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs only after the repository variable `RAILWAY_API_URL` is set.
 - Free-plan limits: $5 usage/month, 0.5 GB RAM per service, 0.5 GB MySQL volume, services sleep when idle, and services stop when credit runs out. Continuous ESP32 telemetry keeps both services awake and is likely to exhaust the monthly credit; this is not an always-on service.
-- Security: dashboard reads, alerts, thresholds, simulation/serial controls and buzzer commands require the `SURAKSHA_DASHBOARD_USER` / `SURAKSHA_DASHBOARD_PASSWORD` login configured on the backend. CORS is still exact-origin, but it is not used as authentication. ESP32 telemetry and command polling remain separately protected by `X-Device-Token`.
+- Security: GET `/api/v1/safety/snapshot`, `/api/v1/safety/alerts`, `/api/v1/safety/risk-history`, `/api/v1/sensors/latest` and `/api/v1/sensors/history` are public read-only. All other `/api/**` routes (buzzer, acknowledgement, thresholds, simulation, serial, notifications) require `SURAKSHA_DASHBOARD_USER` / `SURAKSHA_DASHBOARD_PASSWORD`. CORS is still exact-origin, but it is not used as authentication. ESP32 telemetry and command polling remain separately protected by `X-Device-Token`.
 
 See [`deploy/railway/README.md`](deploy/railway/README.md) for the exact Railway, Pages and ESP32 steps.
 
@@ -134,10 +135,10 @@ See [`deploy/oracle-cloud/README.md`](deploy/oracle-cloud/README.md) for the Win
 | Part | Status |
 |---|---|
 | GitHub source published | Yes — this repository |
-| Railway backend + MySQL | Not deployed — requires your Railway sign-in |
-| GitHub Pages dashboard | Not deployed — workflow waits for `RAILWAY_API_URL` |
+| Railway backend + MySQL | Deployed — health endpoint returns `{"status":"UP"}` |
+| GitHub Pages dashboard | Deployed — public read-only site at `https://kyashmitha12-blip.github.io/SURAKSHA-X/` |
 | Oracle Cloud VM deployment | Not deployed — no VM is created or configured |
-| Live ESP32 telemetry through a public backend | Not verified — needs a deployed server and a flashed device |
+| Live ESP32 telemetry through a public backend | Not verified — needs the device token set on Railway and a flashed device |
 
 Do not treat a local `http://localhost:3000` dashboard, a repository link, a Pages page showing API offline, or a temporary tunnel as a completed deployment.
 

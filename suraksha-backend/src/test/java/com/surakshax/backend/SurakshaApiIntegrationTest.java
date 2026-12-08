@@ -89,7 +89,7 @@ class SurakshaApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("DUPLICATE_IGNORED"));
 
-        mockMvc.perform(get("/api/v1/safety/snapshot").with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
+        mockMvc.perform(get("/api/v1/safety/snapshot"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.operatingMode").value("HARDWARE_WIFI"))
                 .andExpect(jsonPath("$.modeBanner").value("HARDWARE WIFI / CLOUD MODE (LIVE TELEMETRY)"))
@@ -97,7 +97,7 @@ class SurakshaApiIntegrationTest {
                 .andExpect(jsonPath("$.edgeAiMetadata.modelLoaded").value(false))
                 .andExpect(jsonPath("$.serialStatus.state").exists());
 
-        mockMvc.perform(get("/api/v1/sensors/history?limit=10").with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
+        mockMvc.perform(get("/api/v1/sensors/history?limit=10"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].temperature").value(31.0));
     }
@@ -169,14 +169,27 @@ class SurakshaApiIntegrationTest {
     }
 
     @Test
-    void dashboardAndBuzzerRequireLoginWhileDeviceTokenRemainsSeparate() throws Exception {
+    void publicReadsSucceedWhileActionsAndDeviceTokenRemainProtected() throws Exception {
+        // Public read-only dashboard data loads without any login.
         mockMvc.perform(get("/api/v1/safety/snapshot"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/safety/alerts"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/safety/risk-history"))
+                .andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/sensors/latest"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().is2xxSuccessful());
         mockMvc.perform(get("/api/v1/sensors/history"))
+                .andExpect(status().isOk());
+
+        // Data-changing and operator actions still require the dashboard login.
+        mockMvc.perform(post("/api/v1/safety/alerts/1/acknowledge")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"acknowledgedBy\":\"anonymous\"}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(put("/api/v1/safety/thresholds")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(post("/api/v1/device/buzzer")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -184,13 +197,14 @@ class SurakshaApiIntegrationTest {
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/v1/device/buzzer/status?deviceId=SURAKSHA-X-BUZZER-AUTH"))
                 .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/simulation/mode?mode=HARDWARE_USB"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/serial/connect"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/notifications/latest"))
+                .andExpect(status().isUnauthorized());
 
-        mockMvc.perform(get("/api/v1/safety/snapshot").with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
-                .andExpect(status().isOk());
-        mockMvc.perform(get("/api/v1/safety/alerts").with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
-                .andExpect(status().isOk());
-        mockMvc.perform(get("/api/v1/sensors/history").with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
-                .andExpect(status().isOk());
+        // The dashboard login unlocks the actions.
         mockMvc.perform(post("/api/v1/device/buzzer")
                         .with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -222,8 +236,11 @@ class SurakshaApiIntegrationTest {
                         .content(telemetry))
                 .andExpect(status().isUnauthorized());
 
-        mockMvc.perform(get("/api/v1/safety/snapshot")
-                        .with(httpBasic(DASHBOARD_USER, "wrong-dashboard-password-0123456789")))
+        // A wrong password cannot reach a protected action.
+        mockMvc.perform(post("/api/v1/device/buzzer")
+                        .with(httpBasic(DASHBOARD_USER, "wrong-dashboard-password-0123456789"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"MUTE\",\"deviceId\":\"SURAKSHA-X-BUZZER-AUTH\"}"))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -239,7 +256,7 @@ class SurakshaApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.operatingMode").value("SIMULATION"));
 
-        mockMvc.perform(get("/api/v1/safety/snapshot").with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
+        mockMvc.perform(get("/api/v1/safety/snapshot"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.dataSource").value("SIMULATION"))
                 .andExpect(jsonPath("$.latestRisk.environmentalRisk").value("WARNING"));

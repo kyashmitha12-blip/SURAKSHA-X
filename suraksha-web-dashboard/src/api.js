@@ -14,19 +14,6 @@ function apiUrl(path) {
   return `${API_BASE_URL}${path}`
 }
 
-export function basicAuthHeader(username, password) {
-  const bytes = new TextEncoder().encode(`${username}:${password}`)
-  let binary = ''
-  bytes.forEach((byte) => {
-    binary += String.fromCharCode(byte)
-  })
-  return `Basic ${btoa(binary)}`
-}
-
-function headersFor(auth, extra = {}) {
-  return auth ? { ...extra, Authorization: auth } : extra
-}
-
 async function requestJson(path, options) {
   const url = apiUrl(path)
   let response
@@ -42,7 +29,7 @@ async function requestJson(path, options) {
     throw new ApiError(`Request to ${url} failed: ${err.message}`, 0)
   }
   if (response.type === 'opaqueredirect' || response.status === 0) {
-    throw new ApiError(`Request to ${url} was redirected (session expired). Reload the page and sign in again`, 0)
+    throw new ApiError(`Request to ${url} was redirected unexpectedly`, 0)
   }
   if (response.status === 204) return null
   if (!response.ok) {
@@ -55,25 +42,17 @@ async function requestJson(path, options) {
   }
 }
 
-function getJson(path, auth, signal) {
+function getJson(path, signal) {
   return requestJson(path, {
     signal,
-    headers: headersFor(auth, { Accept: 'application/json' })
+    headers: { Accept: 'application/json' }
   })
 }
 
-function postJson(path, auth, body, signal) {
-  return requestJson(path, {
-    method: 'POST',
-    signal,
-    headers: headersFor(auth, { Accept: 'application/json', 'Content-Type': 'application/json' }),
-    body: JSON.stringify(body)
-  })
-}
-
+// Public dashboard: read-only endpoints only. Actions such as buzzer control
+// require dashboard login and are intentionally not exposed here.
 export const api = {
-  snapshot: (auth, signal) => getJson('/api/v1/safety/snapshot', auth, signal),
-  alerts: (auth, limit = 25, signal) => getJson(`/api/v1/safety/alerts?limit=${limit}`, auth, signal),
-  history: (auth, limit = 20, signal) => getJson(`/api/v1/sensors/history?limit=${limit}`, auth, signal),
-  sendBuzzer: (auth, action, deviceId) => postJson('/api/v1/device/buzzer', auth, { action, deviceId })
+  snapshot: (signal) => getJson('/api/v1/safety/snapshot', signal),
+  alerts: (limit = 25, signal) => getJson(`/api/v1/safety/alerts?limit=${limit}`, signal),
+  history: (limit = 20, signal) => getJson(`/api/v1/sensors/history?limit=${limit}`, signal)
 }

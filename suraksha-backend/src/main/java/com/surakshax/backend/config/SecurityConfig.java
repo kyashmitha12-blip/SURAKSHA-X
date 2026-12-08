@@ -47,6 +47,16 @@ public class SecurityConfig {
                         ).permitAll()
                         // Local LAN ingestion: open only when no device token is configured.
                         .requestMatchers(HttpMethod.POST, "/api/v1/sensors/readings").permitAll()
+                        // Public read-only dashboard data. Every other /api/** route (buzzer,
+                        // acknowledge, thresholds, simulation, serial, notifications) stays
+                        // behind the dashboard login.
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/safety/snapshot",
+                                "/api/v1/safety/alerts",
+                                "/api/v1/safety/risk-history",
+                                "/api/v1/sensors/latest",
+                                "/api/v1/sensors/history"
+                        ).permitAll()
                         .requestMatchers("/api/**").hasRole("DASHBOARD")
                         .requestMatchers("/actuator/**").hasRole("DASHBOARD")
                         .anyRequest().permitAll())
