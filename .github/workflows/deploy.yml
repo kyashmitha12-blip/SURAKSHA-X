@@ -1,0 +1,73 @@
+name: Deploy production (Oracle Cloud)
+
+# Disabled by default. It runs only when the repository variable
+# DEPLOY_ENABLED is set to "true" and the deployment secrets exist.
+# See deploy/oracle-cloud/README.md section 16 for setup.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Upload project
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          set -o pipefail
+          tar -czf - \
+            --exclude='.git' \
+            --exclude='deploy/oracle-cloud/.env' \
+            --exclude='deploy/oracle-cloud/backups' \
+            --exclude='firmware/esp32_suraksha_x/config.h' \
+            --exclude='firmware/esp32_suraksha_x/secrets.h' \
+            --exclude='node_modules' \
+            --exclude='target' \
+            --exclude='dist' \
+            --exclude='logs' \
+            --exclude='data' \
+            . | ssh -i "$HOME/.ssh/deploy_key" \
+              -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              "$DEPLOY_USER@$DEPLOY_HOST" \
+              'mkdir -p /opt/suraksha/app && tar -xzf - -C /opt/suraksha/app'
+
+      - name: Rebuild and restart
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -i "$HOME/.ssh/deploy_key" \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            'set -e
+             cd /opt/suraksha/app/deploy/oracle-cloud
+             docker compose --env-file .env -f docker-compose.prod.yml up -d --build
+             docker compose --env-file .env -f docker-compose.prod.yml ps'

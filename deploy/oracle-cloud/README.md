@@ -464,7 +464,24 @@ mysql -uroot -p
 
 ---
 
-## 16. What still needs your action in the cloud console
+## 16. Optional: deploy from GitHub Actions
+
+The workflow at `.github/workflows/deploy.yml` is present but **skipped by default**. It uploads the repository to `/opt/suraksha/app` and rebuilds the production stack; it never uploads `.env`, backups, `config.h`, or `secrets.h`.
+
+Enable it only after the instance exists and the manual deployment in Section 11 has worked once:
+
+1. In GitHub, open **Settings → Secrets and variables → Actions**.
+2. Add these **repository secrets**:
+   - `DEPLOY_HOST` — instance public IP or DNS name
+   - `DEPLOY_USER` — `ubuntu`
+   - `DEPLOY_SSH_KEY` — the full private key text used for the instance
+   - `DEPLOY_KNOWN_HOSTS` — output of `ssh-keyscan -H <HOST>` (run it in WSL or any Linux shell)
+3. Add the **repository variable** `DEPLOY_ENABLED` with value `true`.
+4. Push to `main`, or run **Actions → Deploy production (Oracle Cloud) → Run workflow**.
+
+If the variable is absent or any secret is missing, the deploy job is skipped. The instance must already have Docker installed (Sections 6–7) and a valid `deploy/oracle-cloud/.env` (Section 10), because the workflow does not create them.
+
+## 17. What still needs your action in the cloud console
 
 1. Sign in to Oracle Cloud and create the Always Free A1 instance (Section 5), including the VCN/security list.
 2. Create/point the DNS record at the instance public IP (Section 9).

@@ -111,6 +111,27 @@ A genuinely free, stable public deployment is possible with an **Oracle Cloud Al
 
 See [`deploy/oracle-cloud/README.md`](deploy/oracle-cloud/README.md) for the Windows step-by-step guide, free-resource limits, security review and ESP32 token setup. The local `docker compose up` workflow above remains for development only.
 
+### Deployment status
+
+| Part | Status |
+|---|---|
+| GitHub source published | Yes — this repository |
+| Server deployed with a public HTTPS URL | No — no Oracle Cloud VM is created or configured yet |
+| Live ESP32 telemetry through the public dashboard | Not verified — needs the server and a flashed device |
+
+Do not treat a local `http://localhost:3000` dashboard, a repository link, or a temporary tunnel as a completed deployment.
+
+### Optional GitHub Actions deployment
+
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) can update an existing server on every push to `main`. It is **skipped by default** and only runs when the repository variable `DEPLOY_ENABLED` is `true` and these repository secrets exist:
+
+- `DEPLOY_HOST` — the instance public IP or DNS name
+- `DEPLOY_USER` — `ubuntu`
+- `DEPLOY_SSH_KEY` — the private key that can log in to the instance
+- `DEPLOY_KNOWN_HOSTS` — output of `ssh-keyscan -H <HOST>` (prevents host-key surprises)
+
+The workflow uploads the project to `/opt/suraksha/app`, keeps the server's existing `.env`, and runs the production Compose stack. See [`deploy/oracle-cloud/README.md`](deploy/oracle-cloud/README.md) section 16 for the exact setup.
+
 ### Temporary sharing and Cloudflare Quick Tunnel limitation
 
 A Cloudflare Quick Tunnel is a temporary URL for the laptop-hosted stack. The laptop, Docker Desktop and the tunnel must stay running, and the URL changes after a restart.
@@ -159,6 +180,8 @@ Serial test commands: `E` / `F` / `C` buzzer patterns, `T` rotation demo, `X` st
 If the laptop's IPv4 address changes, update `BACKEND_HOST` and reflash (or reserve a DHCP lease). If the hotspot isolates clients, USB serial or a router without client isolation is required.
 
 ### Cloud HTTPS mode (device token)
+
+> Do not flash cloud mode until the Oracle deployment is running and `nslookup <DOMAIN>` returns the server IP. A hostname on the certificate is required; `https://<IP>` will fail certificate validation.
 
 1. Set `ENABLE_WIFI_MODE 1` in `config.h`.
 2. In `secrets.h`, set `BACKEND_USE_HTTPS 1`, `BACKEND_HOST` to the certificate hostname (no `https://`, no IP), `BACKEND_PORT 443`, and `DEVICE_TOKEN` to the server's `SURAKSHA_DEVICE_TOKEN`. The token must be at least 32 characters and must not start with `change_me` or `PASTE_`; the backend rejects short or placeholder tokens.
