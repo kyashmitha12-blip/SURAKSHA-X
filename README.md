@@ -28,7 +28,7 @@ Target board: **ESP32 Dev Module / DOIT ESP32 DEVKIT V1**. Do not select an ESP3
 
 ## Project Structure
 
-- `start-suraksha.bat` - single-click Windows launcher (MySQL check, `.env`, backend, COM port, dashboard).
+- `start-suraksha.bat` - single-click Windows launcher (MySQL check, `.env`, dashboard login prompt, backend, COM port, JavaFX dashboard).
 - `firmware/esp32_suraksha_x/` - classic ESP32 firmware (`config.example.h`, `secrets.example.h`, sketch).
 - `suraksha-backend/` - Spring Boot 3.3 REST API, serial reader, risk engine, JPA/MySQL persistence.
 - `suraksha-dashboard/` - JavaFX 21 dashboard (live charts, alerts, buzzer controls, SMS status).
@@ -56,6 +56,8 @@ Open:
 
 The dashboard is served by nginx, which proxies `/api/` and `/actuator/` to `backend:8080`. Keep the dashboard on the same origin; do not set `VITE_API_BASE_URL`. MySQL is private to the Compose network and persists in the `suraksha-x_mysql-data` volume.
 
+Before the first start, set `SURAKSHA_DASHBOARD_USER` and `SURAKSHA_DASHBOARD_PASSWORD` in `.env`. The web dashboard now shows a sign-in form and sends those credentials only to the backend; they are not compiled into the React site. If both variables are empty, the backend keeps all dashboard and buzzer APIs locked (HTTP 401).
+
 **Shutdown**
 
 ```powershell
@@ -66,7 +68,7 @@ Add `-v` only if you also want to delete the database volume (this deletes all s
 
 **Existing database volume:** if you change `MYSQL_APP_PASSWORD` in `.env` after MySQL has already initialized the volume, the existing MySQL user keeps the old password. Keep the current value, update the user manually, or remove the volume (data loss). A `.env` change alone does not rotate the existing database password.
 
-**Device token:** the local Compose file does not set `SURAKSHA_DEVICE_TOKEN`, so `/api/v1/device/telemetry` and `/api/v1/device/commands` are disabled locally. Local LAN telemetry uses the unauthenticated `/api/v1/sensors/readings` endpoint and needs no token. Only enable the device-token paths for a cloud HTTPS deployment.
+**Device token:** the local Compose file leaves `SURAKSHA_DEVICE_TOKEN` empty by default, so `/api/v1/device/telemetry` and `/api/v1/device/commands` are disabled locally. Local LAN telemetry uses the unauthenticated `/api/v1/sensors/readings` endpoint and needs no token while the device token is empty. Once `SURAKSHA_DEVICE_TOKEN` is set, that LAN ingestion route requires `X-Device-Token` too; cloud telemetry uses `/api/v1/device/telemetry`.
 
 Note: a Docker container cannot open the Windows COM port of the ESP32. For USB serial ingestion, run the backend from Eclipse instead (stop the Docker backend first). For Docker-based monitoring, use the ESP32 Wi-Fi local HTTP mode and point it at `http://<PC-LAN-IP>:8080`. For cloud, use HTTPS/device-token mode.
 
@@ -81,6 +83,8 @@ notepad .env
 
 - `.env`, `firmware/esp32_suraksha_x/secrets.h` and `firmware/esp32_suraksha_x/config.h` are ignored by git. Never commit real passwords, Wi-Fi details, phone numbers or Twilio tokens.
 - Compose variables: `MYSQL_DATABASE`, `MYSQL_APP_USER`, `MYSQL_APP_PASSWORD`, `MYSQL_ROOT_PASSWORD`, plus optional `BACKEND_PORT` / `WEB_PORT` if 8080 or 3000 is already taken.
+- Dashboard login: `SURAKSHA_DASHBOARD_USER` and `SURAKSHA_DASHBOARD_PASSWORD` are read only by the backend. They are required for dashboard reads, alerts, thresholds, simulation/serial controls and the buzzer API. They are never passed to the Vite build or GitHub Pages.
+- Device auth: `SURAKSHA_DEVICE_TOKEN` protects `/api/v1/device/telemetry`, `/api/v1/device/commands*`, and (when set) the legacy `/api/v1/sensors/readings` ingestion route. Generate it with `openssl rand -hex 32`.
 - Placeholder defaults (for example `change_me`) exist only so a first local `docker compose up --build` succeeds; replace them in `.env`.
 - Twilio/SMS settings are passed through unchanged from `.env`; dry-run remains the default. Docker does not add or alter SMS behaviour.
 - The checked-in examples (`.env.example`, `config.example.h`, `secrets.example.h`, `deploy/oracle-cloud/env.production.example`) contain placeholders only.
@@ -109,11 +113,11 @@ Vite serves http://localhost:5173 and proxies `/api` to `http://localhost:8080`.
 
 Status: **prepared, not deployed.** The React dashboard is built for the GitHub Pages repository path, the Spring Boot backend and MySQL are prepared for Railway, and MySQL stays on Railway's private network. Both external steps require your Railway account and GitHub Pages settings.
 
-- Dashboard build: `VITE_BASE_PATH=/SURAKSHA-X/`, `VITE_API_BASE_URL=https://<backend>.up.railway.app`; the local Docker dashboard still uses same-origin `/api`.
-- Backend: honors Railway's injected `PORT`, allows CORS only from `https://kyashmitha12-blip.github.io`, and keeps the device-token filter on `/api/v1/device/*`.
+- Dashboard build: `VITE_BASE_PATH=/SURAKSHA-X/`, `VITE_API_BASE_URL=https://<backend>.up.railway.app`; the local Docker dashboard still uses same-origin `/api`. No username, password or device token is placed in the Pages build.
+- Backend: honors Railway's injected `PORT`, allows CORS only from `https://kyashmitha12-blip.github.io`, and keeps the device-token filter on the ESP32 paths.
 - Deploy workflow: [`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs only after the repository variable `RAILWAY_API_URL` is set.
 - Free-plan limits: $5 usage/month, 0.5 GB RAM per service, 0.5 GB MySQL volume, services sleep when idle, and services stop when credit runs out. Continuous ESP32 telemetry keeps both services awake and is likely to exhaust the monthly credit; this is not an always-on service.
-- Security: the Railway backend is public. CORS is not authentication, so read endpoints and the buzzer endpoint are callable by anyone with the URL. Do not use this setup for sensitive data without adding authentication.
+- Security: dashboard reads, alerts, thresholds, simulation/serial controls and buzzer commands require the `SURAKSHA_DASHBOARD_USER` / `SURAKSHA_DASHBOARD_PASSWORD` login configured on the backend. CORS is still exact-origin, but it is not used as authentication. ESP32 telemetry and command polling remain separately protected by `X-Device-Token`.
 
 See [`deploy/railway/README.md`](deploy/railway/README.md) for the exact Railway, Pages and ESP32 steps.
 
@@ -243,12 +247,12 @@ SURAKSHA_TWILIO_FROM_NUMBER=+10000000000
 
 ## Run in Eclipse
 
-The JavaFX dashboard is unchanged and still runs from Eclipse. Docker runs the separate web dashboard only.
+The JavaFX dashboard has its own run configuration and sends the same dashboard login as the web dashboard. Docker runs the separate web dashboard only.
 
 1. Import the parent Maven project (`pom.xml`) as an Existing Maven Project.
 2. Use JDK 21 for both projects.
-3. Backend: run `com.surakshax.backend.SurakshaBackendApplication` with environment variables `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` (see `.env.example`). It listens on port 8080.
-4. Dashboard: run `com.surakshax.dashboard.SurakshaDashboardApp` (JavaFX). If needed, add VM options:
+3. Backend: run `com.surakshax.backend.SurakshaBackendApplication` with environment variables `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `SURAKSHA_DASHBOARD_USER`, `SURAKSHA_DASHBOARD_PASSWORD` (see `.env.example`). The password must be at least 12 characters and not a `change_me` placeholder, or startup fails. It listens on port 8080.
+4. Dashboard: run `com.surakshax.dashboard.SurakshaDashboardApp` (JavaFX) with the same `SURAKSHA_DASHBOARD_USER` and `SURAKSHA_DASHBOARD_PASSWORD` environment variables, which it sends as HTTP Basic auth. If needed, add VM options:
    `--module-path <javafx-sdk>/lib --add-modules javafx.controls,javafx.fxml`
    or run `mvn -pl suraksha-dashboard javafx:run`.
 5. Optional: set `SURAKSHA_BACKEND_URL=http://localhost:8080` if the backend uses another host/port.
@@ -279,7 +283,7 @@ Replace the remote with your own SURAKSHA-X repository. If a repository already 
 
 ## Quick troubleshooting
 
-- **API OFFLINE at localhost:3000:** run `docker compose ps`, `docker compose logs backend`, and `curl.exe http://localhost:3000/api/v1/safety/snapshot`. The dashboard now names the failing path.
+- **API OFFLINE at localhost:3000:** run `docker compose ps`, `docker compose logs backend`, and `curl.exe -u <dashboard-user>:<dashboard-password> http://localhost:3000/api/v1/safety/snapshot`. The dashboard now names the failing path; HTTP 401 means the backend is up but the login is missing or wrong.
 - **Port 8080 in use:** stop the Eclipse/JavaFX backend or the Docker backend; do not run both.
 - **Telemetry stale:** check the ESP32 Serial Monitor, same hotspot/LAN, Windows Firewall TCP 8080 and `BACKEND_HOST`; the dashboard shows the last reading age.
 - **Tunnel shows "Tunnel sign-in expired":** expected with `--allowed-mail` Quick Tunnels until upstream issue #1752 is fixed; use Oracle Always Free, a named tunnel with Access, or Tailscale Serve.

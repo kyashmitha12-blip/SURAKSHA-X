@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api } from './api'
+import { api, ApiError, basicAuthHeader } from './api'
 import './styles.css'
 
 const REFRESH_MS = 3000
@@ -92,17 +92,36 @@ export default function App() {
   const [errors, setErrors] = useState({ snapshot: '', alerts: '', history: '' })
   const [loading, setLoading] = useState(true)
   const [lastUpdated, setLastUpdated] = useState(null)
+  const [auth, setAuth] = useState(null)
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [authError, setAuthError] = useState('')
+  const [signingIn, setSigningIn] = useState(false)
   const inFlight = useRef(false)
 
   const load = useCallback(async () => {
-    if (inFlight.current) return
+    if (!auth || inFlight.current) return
     inFlight.current = true
     try {
       const [snapshotResult, alertsResult, historyResult] = await Promise.allSettled([
-        api.snapshot(),
-        api.alerts(25),
-        api.history(20)
+        api.snapshot(auth),
+        api.alerts(auth, 25),
+        api.history(auth, 20)
       ])
+
+      const unauthorized = [snapshotResult, alertsResult, historyResult].some(
+        (result) => result.status === 'rejected' && result.reason?.status === 401
+      )
+      if (unauthorized) {
+        setAuth(null)
+        setAuthError('Your session ended. Sign in again.')
+        setSnapshot(null)
+        setAlerts([])
+        setHistory([])
+        setLastUpdated(null)
+        setErrors({ snapshot: '', alerts: '', history: '' })
+        return
+      }
 
       const nextErrors = { snapshot: '', alerts: '', history: '' }
 
@@ -130,13 +149,52 @@ export default function App() {
       inFlight.current = false
       setLoading(false)
     }
-  }, [])
+  }, [auth])
 
   useEffect(() => {
+    if (!auth) return undefined
     load()
     const timer = setInterval(load, REFRESH_MS)
     return () => clearInterval(timer)
-  }, [load])
+  }, [auth, load])
+
+  const handleLogin = async (event) => {
+    event.preventDefault()
+    if (signingIn) return
+    setSigningIn(true)
+    setAuthError('')
+    const header = basicAuthHeader(username.trim(), password)
+    try {
+      const initialSnapshot = await api.snapshot(header)
+      setAuth(header)
+      setSnapshot(initialSnapshot)
+      setLastUpdated(new Date())
+      setErrors({ snapshot: '', alerts: '', history: '' })
+      setLoading(true)
+      setPassword('')
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuthError('Invalid username or password.')
+      } else {
+        setAuthError(err.message || 'Sign-in failed. Check the backend URL and try again.')
+      }
+    } finally {
+      setSigningIn(false)
+    }
+  }
+
+  const handleLogout = () => {
+    setAuth(null)
+    setAuthError('')
+    setUsername('')
+    setPassword('')
+    setSnapshot(null)
+    setAlerts([])
+    setHistory([])
+    setLastUpdated(null)
+    setErrors({ snapshot: '', alerts: '', history: '' })
+    setLoading(true)
+  }
 
   const reading = snapshot?.latestReading || null
   const risk = snapshot?.latestRisk || null
@@ -149,6 +207,69 @@ export default function App() {
   )
   const visibleAlerts = alertFilter === 'falls' ? fallAlerts : alerts
   const recentReadings = useMemo(() => [...history].reverse(), [history])
+
+  if (!auth) {
+    return (
+      <div className="app">
+        <header className="topbar">
+          <div className="brand">
+            <h1>SURAKSHA-X</h1>
+            <p>Wearable heat &amp; fall safety monitoring · protected dashboard</p>
+          </div>
+          <div className="topbar-right">
+            <span className="muted">Backend sign-in required</span>
+          </div>
+        </header>
+
+        <section className="panel login-panel">
+          <div className="panel-head">
+            <h2>Dashboard sign-in</h2>
+            <span>Credentials are checked by the backend</span>
+          </div>
+          <p className="empty">
+            Enter the dashboard username and password configured on the server. They are held only in this page
+            and are never included in the static site build.
+          </p>
+          <form className="login-form" onSubmit={handleLogin}>
+            <label>
+              Username
+              <input
+                type="text"
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck="false"
+                required
+              />
+            </label>
+            <label>
+              Password
+              <input
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                autoComplete="current-password"
+                required
+              />
+            </label>
+            {authError ? <div className="banner error">{authError}</div> : null}
+            <button
+              type="submit"
+              className="refresh login-submit"
+              disabled={signingIn || !username.trim() || !password}
+            >
+              {signingIn ? 'Signing in…' : 'Sign in'}
+            </button>
+          </form>
+        </section>
+
+        <footer>
+          SURAKSHA-X dashboard · credentials are not stored in this site
+        </footer>
+      </div>
+    )
+  }
 
   const online = Boolean(lastUpdated) && !errors.snapshot
 
@@ -180,6 +301,9 @@ export default function App() {
           <span className="muted">Updated {lastUpdated ? lastUpdated.toLocaleTimeString() : '—'}</span>
           <button type="button" className="refresh" onClick={load}>
             Refresh
+          </button>
+          <button type="button" className="refresh" onClick={handleLogout}>
+            Sign out
           </button>
         </div>
       </header>

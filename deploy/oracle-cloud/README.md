@@ -44,7 +44,8 @@ SSH 22: only from your own public IP/32
 - Only **80/443** and restricted **SSH** are reachable from the internet.
 - The backend and MySQL have **no host ports**. They exist only on Docker internal networks.
 - Caddy terminates TLS with a real Let's Encrypt certificate.
-- The dashboard, `/api` and `/actuator` require HTTP Basic authentication.
+- The dashboard, `/api` and `/actuator` require the Caddy HTTP Basic authentication. In addition, the Spring Boot backend now requires its own dashboard login on every user-facing API route, including reads, alerts, simulations and buzzer control.
+- Set `SURAKSHA_DASHBOARD_USER` / `SURAKSHA_DASHBOARD_PASSWORD` to the **same** username and plaintext password as the Caddy admin login. Caddy validates the browser's Authorization header first and forwards it to the backend, so mismatched values make `/api` return 401.
 - Device telemetry and buzzer command polling are the only paths exempt from Basic auth. They are protected by a separate `X-Device-Token` checked in the backend.
 - The dashboard is `https://<DOMAIN>/`; the backend API is the same HTTPS host under `https://<DOMAIN>/api/v1/...`. There is no separate public backend port.
 - MySQL data lives in the `suraksha-x-prod_mysql-data` Docker volume, which survives container restarts, `docker compose down` (without `-v`), reboots, and instance stop/start. It does **not** survive deleting the instance; use the backup script.
@@ -53,14 +54,15 @@ SSH 22: only from your own public IP/32
 
 ## 3. Security review result (important)
 
-The backend still has **no application-level login for dashboard API calls**. Its read endpoints expose sensor/risk data and its dashboard buzzer endpoint accepts commands. This production stack mitigates that before public exposure:
+The Spring Boot backend now has an application-level login on every dashboard and buzzer API route. This production stack layers it with network and edge controls:
 
-- Caddy Basic auth over HTTPS protects the dashboard, `/api` and `/actuator`.
+- Caddy Basic auth over HTTPS protects the dashboard, `/api` and `/actuator` at the edge.
+- The backend additionally validates `SURAKSHA_DASHBOARD_USER` / `SURAKSHA_DASHBOARD_PASSWORD` on user-facing `/api/**` routes. Set these to the same Caddy admin credentials; the browser will sign in to Caddy and then to the dashboard form.
 - Backend and MySQL are private Docker networks with no published ports.
 - SSH is restricted to your IP.
 - Secrets live only in `/opt/suraksha/app/deploy/oracle-cloud/.env` (mode 600) and in the ESP32's ignored `secrets.h`.
 
-**ESP32 cloud telemetry:** the firmware now supports HTTPS with certificate validation against the public Let's Encrypt roots, plus a separate `X-Device-Token`. Caddy exposes only the telemetry and command-polling paths without Basic auth; the backend rejects those paths unless the token matches `SURAKSHA_DEVICE_TOKEN`. The device cannot access dashboard/read endpoints or actuator. Local plain-HTTP Wi-Fi mode remains available for a trusted LAN only; do not expose it to the internet.
+**ESP32 cloud telemetry:** the firmware supports HTTPS with certificate validation against the public Let's Encrypt roots, plus a separate `X-Device-Token`. Caddy exposes only the telemetry and command-polling paths without Basic auth; the backend rejects those paths unless the token matches `SURAKSHA_DEVICE_TOKEN`. Dashboard login does not replace the device token. The device cannot access dashboard/read endpoints or actuator. Local plain-HTTP Wi-Fi mode remains available for a trusted LAN only; do not expose it to the internet.
 
 No readings are fabricated. If the ESP32 is not connected or the token is wrong, the dashboard shows the honest no-telemetry/sensor state.
 
@@ -241,6 +243,7 @@ Set at minimum:
 - `ACME_EMAIL` — your email for Let's Encrypt.
 - `ADMIN_USER` — a non-default admin name.
 - `ADMIN_PASSWORD_HASH` — the bcrypt hash, wrapped in **single quotes** (it contains `$`).
+- `SURAKSHA_DASHBOARD_USER` and `SURAKSHA_DASHBOARD_PASSWORD` — the same username and plaintext password you used for Caddy above. The backend requires this second application login.
 - `MYSQL_APP_PASSWORD` and `MYSQL_ROOT_PASSWORD` — the generated passwords.
 - `SURAKSHA_DEVICE_TOKEN` — the 32-byte hex token from the third command. Copy the same value into the ESP32 `secrets.h` later. The backend rejects device paths when this is empty.
 - Leave `SURAKSHA_NOTIFY_DRY_RUN=true` unless you deliberately change SMS behaviour. SMS code is untouched.
@@ -293,7 +296,7 @@ Test-NetConnection <PUBLIC_IP> -Port 3000
 Test-NetConnection <PUBLIC_IP> -Port 3306
 ```
 
-Open `https://suraksha-x.example.com/` in a browser. The browser should prompt once for the Basic-auth username/password, then show the dashboard.
+Open `https://suraksha-x.example.com/` in a browser. The browser prompts for the Caddy Basic-auth username/password, then the dashboard shows its own sign-in form. Enter the same dashboard username/password; the backend rejects anonymous or mismatched API requests.
 
 On the server, `./verify.sh` performs the unauthenticated 401 checks and prints the TLS certificate dates.
 
@@ -454,7 +457,7 @@ mysql -uroot -p
 |---|---|
 | Certificate not issued | DNS returns the instance IP; ingress 80/443 open in the security list **and** host firewall; wait and check Caddy logs once, do not restart in a loop |
 | `502` from Caddy | `docker compose ... ps`; backend must be healthy; check backend logs |
-| `401` in browser | Wrong dashboard username/password; regenerating the hash requires recreating Caddy |
+| `401` in browser | Wrong Caddy or backend dashboard username/password. `SURAKSHA_DASHBOARD_USER/PASSWORD` must match `ADMIN_USER` and the password used to generate `ADMIN_PASSWORD_HASH`; recreate Caddy after changing the hash and recreate the backend after changing its login. |
 | Backend cannot connect to MySQL | Passwords in `.env` must match the values used when the MySQL volume was first created |
 | Dashboard shows no live readings | ESP32 powered/flashed with `ENABLE_WIFI_MODE 1` and the cloud block; `BACKEND_HOST` matches the certificate name exactly; `DEVICE_TOKEN` matches `SURAKSHA_DEVICE_TOKEN`; check serial for NTP and HTTP status |
 | Serial shows `WiFi POST HTTP 401` | Token mismatch: update `secrets.h`, reflash, and confirm the backend was recreated with the new env value |

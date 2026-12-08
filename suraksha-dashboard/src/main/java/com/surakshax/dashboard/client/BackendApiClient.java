@@ -9,23 +9,38 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
 public class BackendApiClient {
 
     private final String baseUrl;
+    private final String authorizationHeader;
     private final HttpClient httpClient;
     private final ObjectMapper mapper;
 
     public BackendApiClient(String baseUrl) {
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        this.authorizationHeader = buildAuthorizationHeader(
+                System.getenv("SURAKSHA_DASHBOARD_USER"),
+                System.getenv("SURAKSHA_DASHBOARD_PASSWORD"));
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(3))
                 .build();
         this.mapper = new ObjectMapper();
         this.mapper.registerModule(new JavaTimeModule());
+    }
+
+    private static String buildAuthorizationHeader(String username, String password) {
+        if (username == null || username.isBlank() || password == null || password.isEmpty()) {
+            return null;
+        }
+        String credentials = username.trim() + ":" + password;
+        return "Basic " + Base64.getEncoder()
+                .encodeToString(credentials.getBytes(StandardCharsets.UTF_8));
     }
 
     public Snapshot fetchSnapshot() throws Exception {
@@ -108,12 +123,14 @@ public class BackendApiClient {
     }
 
     private String get(String path) throws Exception {
-        HttpRequest req = HttpRequest.newBuilder()
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl + path))
                 .timeout(Duration.ofSeconds(4))
-                .GET()
-                .build();
-        HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                .GET();
+        if (authorizationHeader != null) {
+            builder.header("Authorization", authorizationHeader);
+        }
+        HttpResponse<String> resp = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
         if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
             throw new RuntimeException("HTTP " + resp.statusCode() + ": " + resp.body());
         }
@@ -126,13 +143,15 @@ public class BackendApiClient {
 
     private String sendJson(String method, String path, Object payload) throws Exception {
         String json = mapper.writeValueAsString(payload);
-        HttpRequest req = HttpRequest.newBuilder()
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl + path))
                 .timeout(Duration.ofSeconds(4))
                 .header("Content-Type", "application/json")
-                .method(method, HttpRequest.BodyPublishers.ofString(json))
-                .build();
-        HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                .method(method, HttpRequest.BodyPublishers.ofString(json));
+        if (authorizationHeader != null) {
+            builder.header("Authorization", authorizationHeader);
+        }
+        HttpResponse<String> resp = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
         if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
             throw new RuntimeException("HTTP " + resp.statusCode() + ": " + resp.body());
         }

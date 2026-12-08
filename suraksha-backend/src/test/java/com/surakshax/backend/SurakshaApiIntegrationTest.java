@@ -12,6 +12,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
 
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -21,6 +22,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @AutoConfigureMockMvc
 class SurakshaApiIntegrationTest {
+
+    private static final String DASHBOARD_USER = "test-dashboard";
+    private static final String DASHBOARD_PASSWORD = "test-dashboard-password-0123456789";
+    private static final String DEVICE_TOKEN = "test-device-token-0123456789abcdef";
 
     @Autowired
     private MockMvc mockMvc;
@@ -33,6 +38,13 @@ class SurakshaApiIntegrationTest {
         mockMvc.perform(options("/api/v1/safety/snapshot")
                         .header("Origin", "https://kyashmitha12-blip.github.io")
                         .header("Access-Control-Request-Method", "GET"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "https://kyashmitha12-blip.github.io"));
+
+        mockMvc.perform(options("/api/v1/safety/snapshot")
+                        .header("Origin", "https://kyashmitha12-blip.github.io")
+                        .header("Access-Control-Request-Method", "GET")
+                        .header("Access-Control-Request-Headers", "authorization"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Access-Control-Allow-Origin", "https://kyashmitha12-blip.github.io"));
 
@@ -62,6 +74,7 @@ class SurakshaApiIntegrationTest {
         String json = objectMapper.writeValueAsString(req);
 
         mockMvc.perform(post("/api/v1/sensors/readings")
+                        .header("X-Device-Token", DEVICE_TOKEN)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json))
                 .andExpect(status().isCreated())
@@ -70,12 +83,13 @@ class SurakshaApiIntegrationTest {
 
         // Duplicate timestamp must be ignored
         mockMvc.perform(post("/api/v1/sensors/readings")
+                        .header("X-Device-Token", DEVICE_TOKEN)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("DUPLICATE_IGNORED"));
 
-        mockMvc.perform(get("/api/v1/safety/snapshot"))
+        mockMvc.perform(get("/api/v1/safety/snapshot").with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.operatingMode").value("HARDWARE_WIFI"))
                 .andExpect(jsonPath("$.modeBanner").value("HARDWARE WIFI / CLOUD MODE (LIVE TELEMETRY)"))
@@ -83,7 +97,7 @@ class SurakshaApiIntegrationTest {
                 .andExpect(jsonPath("$.edgeAiMetadata.modelLoaded").value(false))
                 .andExpect(jsonPath("$.serialStatus.state").exists());
 
-        mockMvc.perform(get("/api/v1/sensors/history?limit=10"))
+        mockMvc.perform(get("/api/v1/sensors/history?limit=10").with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].temperature").value(31.0));
     }
@@ -103,6 +117,7 @@ class SurakshaApiIntegrationTest {
         invalid.setTimestamp(Instant.parse("2026-12-04T09:05:00Z"));
 
         mockMvc.perform(post("/api/v1/sensors/readings")
+                        .header("X-Device-Token", DEVICE_TOKEN)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(invalid)))
                 .andExpect(status().isCreated())
@@ -154,34 +169,97 @@ class SurakshaApiIntegrationTest {
     }
 
     @Test
+    void dashboardAndBuzzerRequireLoginWhileDeviceTokenRemainsSeparate() throws Exception {
+        mockMvc.perform(get("/api/v1/safety/snapshot"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/safety/alerts"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/sensors/latest"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/sensors/history"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/device/buzzer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"MUTE\",\"deviceId\":\"SURAKSHA-X-BUZZER-AUTH\"}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/device/buzzer/status?deviceId=SURAKSHA-X-BUZZER-AUTH"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/v1/safety/snapshot").with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/safety/alerts").with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/sensors/history").with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/device/buzzer")
+                        .with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"MUTE\",\"deviceId\":\"SURAKSHA-X-BUZZER-AUTH\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.action").value("MUTE"))
+                .andExpect(jsonPath("$.status").value("PENDING"));
+
+        // Dashboard credentials must not replace the device token for ESP32 ingestion.
+        String telemetry = """
+                {
+                  "deviceId": "SURAKSHA-X-AUTH-TEST",
+                  "temperature": 30.0,
+                  "humidity": 50.0,
+                  "accelerationX": 0.1,
+                  "accelerationY": 0.2,
+                  "accelerationZ": 9.8,
+                  "gyroscopeX": 0.01,
+                  "gyroscopeY": 0.02,
+                  "gyroscopeZ": 0.01,
+                  "timestamp": "2026-12-04T11:00:00Z",
+                  "dht22Ok": true,
+                  "mpuOk": true
+                }
+                """;
+        mockMvc.perform(post("/api/v1/device/telemetry")
+                        .with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(telemetry))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/v1/safety/snapshot")
+                        .with(httpBasic(DASHBOARD_USER, "wrong-dashboard-password-0123456789")))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void simulationModeRemainsIsolatedFromHardware() throws Exception {
         SimulationScenarioRequest simReq = new SimulationScenarioRequest();
         simReq.setScenario("HIGH_HEAT_RISK");
 
         mockMvc.perform(post("/api/v1/simulation/scenario")
+                        .with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(simReq)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.operatingMode").value("SIMULATION"));
 
-        mockMvc.perform(get("/api/v1/safety/snapshot"))
+        mockMvc.perform(get("/api/v1/safety/snapshot").with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.dataSource").value("SIMULATION"))
                 .andExpect(jsonPath("$.latestRisk.environmentalRisk").value("WARNING"));
 
         // Switch back to HARDWARE_USB (and verify HARDWARE_WIFI & serial ports endpoint)
-        mockMvc.perform(post("/api/v1/simulation/mode?mode=HARDWARE_USB"))
+        mockMvc.perform(post("/api/v1/simulation/mode?mode=HARDWARE_USB")
+                        .with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.operatingMode").value("HARDWARE_USB"));
 
-        mockMvc.perform(post("/api/v1/simulation/mode?mode=HARDWARE_WIFI"))
+        mockMvc.perform(post("/api/v1/simulation/mode?mode=HARDWARE_WIFI")
+                        .with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.operatingMode").value("HARDWARE_WIFI"));
 
-        mockMvc.perform(post("/api/v1/simulation/mode?mode=HARDWARE_USB"))
+        mockMvc.perform(post("/api/v1/simulation/mode?mode=HARDWARE_USB")
+                        .with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(get("/api/v1/serial/ports"))
+        mockMvc.perform(get("/api/v1/serial/ports").with(httpBasic(DASHBOARD_USER, DASHBOARD_PASSWORD)))
                 .andExpect(status().isOk());
     }
 }

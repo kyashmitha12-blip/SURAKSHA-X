@@ -44,6 +44,10 @@ public class DeviceTokenAuth {
         return MessageDigest.isEqual(expectedHash, sha256(presentedToken.trim()));
     }
 
+    public boolean isConfigured() {
+        return expectedHash != null;
+    }
+
     private static byte[] sha256(String value) {
         try {
             return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));

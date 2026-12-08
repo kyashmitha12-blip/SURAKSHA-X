@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -84,7 +85,8 @@ class FallIncidentNotificationTest {
         assertEquals("DRY_RUN", notificationLogRepository.findTopByOrderByCreatedAtDesc()
                 .orElseThrow().getStatus().name());
 
-        mockMvc.perform(get("/api/v1/notifications/latest"))
+        mockMvc.perform(get("/api/v1/notifications/latest")
+                        .with(httpBasic("test-dashboard", "test-dashboard-password-0123456789")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("DRY_RUN"))
                 .andExpect(jsonPath("$.provider").value("TWILIO"))

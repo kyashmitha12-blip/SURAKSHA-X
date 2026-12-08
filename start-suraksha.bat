@@ -46,6 +46,24 @@ if exist ".env" (
     echo [SETUP] Saved local credentials to .env.
 )
 
+:: 3b. Dashboard login used by the backend, JavaFX client and web dashboard.
+if "!SURAKSHA_DASHBOARD_USER!"=="" (
+    set /p INPUT_DASH_USER="Dashboard username [default: dashboard]: "
+    if "!INPUT_DASH_USER!"=="" set "INPUT_DASH_USER=dashboard"
+    set "SURAKSHA_DASHBOARD_USER=!INPUT_DASH_USER!"
+    powershell -NoProfile -Command "[IO.File]::AppendAllText('.env', 'SURAKSHA_DASHBOARD_USER=' + $env:SURAKSHA_DASHBOARD_USER + [Environment]::NewLine)"
+)
+if "!SURAKSHA_DASHBOARD_PASSWORD!"=="" (
+    set /p INPUT_DASH_PASS="Dashboard password (saved locally in .env, gitignored): "
+    if "!INPUT_DASH_PASS!"=="" (
+        echo [ERROR] Dashboard password cannot be empty.
+        pause
+        exit /b 1
+    )
+    set "SURAKSHA_DASHBOARD_PASSWORD=!INPUT_DASH_PASS!"
+    powershell -NoProfile -Command "[IO.File]::AppendAllText('.env', 'SURAKSHA_DASHBOARD_PASSWORD=' + $env:SURAKSHA_DASHBOARD_PASSWORD + [Environment]::NewLine)"
+)
+
 :: 4. Check MySQL Service
 sc query MySQL80 | findstr "RUNNING" >nul 2>&1
 if errorlevel 1 (
@@ -83,7 +101,7 @@ echo [OK] Backend is ready.
 
 :: 7. Check ESP32 COM port status
 powershell -NoProfile -Command ^
-  "try { $ports=Invoke-RestMethod -Uri 'http://localhost:8080/api/v1/serial/ports' -TimeoutSec 3; if($ports.Count -gt 0){ Write-Host '[OK] Detected Serial Ports:' ($ports.systemPortName -join ', ') } else { Write-Host '[WARN] No USB Serial COM ports detected. Connect ESP32 via USB or use Simulation Mode.' } } catch {}"
+  "$pair=($env:SURAKSHA_DASHBOARD_USER + ':' + $env:SURAKSHA_DASHBOARD_PASSWORD); $auth='Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pair)); try { $ports=Invoke-RestMethod -Uri 'http://localhost:8080/api/v1/serial/ports' -Headers @{Authorization=$auth} -TimeoutSec 3; if($ports.Count -gt 0){ Write-Host '[OK] Detected Serial Ports:' ($ports.systemPortName -join ', ') } else { Write-Host '[WARN] No USB Serial COM ports detected. Connect ESP32 via USB or use Simulation Mode.' } } catch {}"
 
 :: 8. Launch JavaFX Dashboard
 echo [INFO] Launching SURAKSHA-X JavaFX Dashboard...

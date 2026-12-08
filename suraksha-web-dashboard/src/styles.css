@@ -112,6 +112,52 @@ body {
   color: var(--accent);
 }
 
+.login-panel {
+  grid-column: 1 / -1;
+  width: 100%;
+  max-width: 460px;
+  justify-self: center;
+}
+
+.login-form {
+  display: grid;
+  gap: 14px;
+}
+
+.login-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.login-form input {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font: inherit;
+}
+
+.login-form input:focus {
+  outline: 2px solid rgba(34, 211, 238, 0.3);
+  border-color: var(--accent);
+}
+
+.login-panel .banner {
+  grid-column: auto;
+}
+
+.login-submit {
+  justify-self: start;
+}
+
+.login-submit:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .banner {
   grid-column: 1 / -1;
   border-radius: 10px;

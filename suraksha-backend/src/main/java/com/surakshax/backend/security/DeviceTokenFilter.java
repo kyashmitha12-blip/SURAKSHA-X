@@ -21,6 +21,10 @@ public class DeviceTokenFilter extends OncePerRequestFilter {
             "/api/v1/device/commands",
             "/api/v1/device/commands/**"
     };
+    // The legacy LAN ingestion route stays open for local hardware only when no device token is configured.
+    private static final String[] OPTIONAL_DEVICE_PATHS = {
+            "/api/v1/sensors/readings"
+    };
 
     private final DeviceTokenAuth tokenAuth;
 
@@ -34,6 +38,11 @@ public class DeviceTokenFilter extends OncePerRequestFilter {
         for (String devicePath : DEVICE_PATHS) {
             if (PATH_MATCHER.match(devicePath, path)) {
                 return false;
+            }
+        }
+        for (String optionalPath : OPTIONAL_DEVICE_PATHS) {
+            if (PATH_MATCHER.match(optionalPath, path)) {
+                return !tokenAuth.isConfigured();
             }
         }
         return true;

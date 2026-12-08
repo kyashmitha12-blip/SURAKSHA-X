@@ -34,9 +34,10 @@ Browser
   │ HTTPS
   ▼
 GitHub Pages (static React build, origin https://kyashmitha12-blip.github.io)
-  │ CORS-allowed fetch to https://<backend>.up.railway.app/api/...
+  │ exact-origin CORS fetch + Authorization: Basic (entered at runtime)
   ▼
-Railway backend (Spring Boot, public HTTPS domain, X-Device-Token only on device paths)
+Railway backend (Spring Boot, public HTTPS domain)
+  │ dashboard login on /api/**; X-Device-Token on ESP32 paths
   │ private Railway network
   ▼
 Railway MySQL (no public domain, port not exposed)
@@ -47,7 +48,7 @@ ESP32 (BackendHost = <backend>.up.railway.app, port 443)
 
 - MySQL stays private: **do not** add Public Access/TCP Proxy to the MySQL service.
 - The backend has a public HTTPS domain for the browser and the ESP32. There is no separate database port.
-- CORS allows exactly `https://kyashmitha12-blip.github.io`. It is not authentication; see Section 8.
+- CORS allows exactly `https://kyashmitha12-blip.github.io`, but CORS is not authentication. Dashboard and buzzer routes require a separate login; see Section 8.
 
 ---
 
@@ -69,12 +70,14 @@ You must sign in with your own Railway account. This repository cannot create th
    | `DB_URL` | `jdbc:mysql://${{MySQL.MYSQLHOST}}:${{MySQL.MYSQLPORT}}/${{MySQL.MYSQLDATABASE}}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC` |
    | `DB_USERNAME` | `${{MySQL.MYSQLUSER}}` |
    | `DB_PASSWORD` | `${{MySQL.MYSQLPASSWORD}}` |
-   | `SURAKSHA_DEVICE_TOKEN` | a new secret, e.g. output of `openssl rand -hex 32` |
+   | `SURAKSHA_DASHBOARD_USER` | a dashboard login name you choose, e.g. `dashboard` |
+   | `SURAKSHA_DASHBOARD_PASSWORD` | a new long secret for the dashboard (12+ characters, not a `change_me` placeholder) |
+   | `SURAKSHA_DEVICE_TOKEN` | a separate new secret, e.g. output of `openssl rand -hex 32` |
    | `SURAKSHA_CORS_ALLOWED_ORIGINS` | `https://kyashmitha12-blip.github.io` |
    | `SURAKSHA_SERIAL_AUTO_CONNECT` | `false` |
    | `SURAKSHA_NOTIFY_DRY_RUN` | `true` |
 
-   `${{MySQL.*}}` references Railway's private MySQL service variables. If you renamed the database service, use its exact name instead of `MySQL`.
+   `${{MySQL.*}}` references Railway's private MySQL service variables. If you renamed the database service, use its exact name instead of `MySQL`. Keep the dashboard password and device token as separate secrets, and never put either in a `VITE_*` variable or the GitHub Pages build.
 
 6. Deploy. In the backend service, **Settings → Networking → Generate Domain**. Copy the HTTPS origin, e.g. `https://suraksha-x-production.up.railway.app`.
 7. Do **not** generate a domain or TCP proxy for MySQL.
@@ -85,25 +88,39 @@ The backend now respects Railway's injected `PORT`. Locally, Docker Compose stil
 
 ## 4. Verify the Railway backend
 
-With the backend domain:
+With the backend domain, first confirm the health endpoint and then the two separate auth layers:
 
 ```bash
 # Health: expect {"status":"UP"}
 curl -s https://<backend>.up.railway.app/actuator/health
 
-# Dashboard read API: expect JSON
-curl -s https://<backend>.up.railway.app/api/v1/safety/snapshot
+# Dashboard read without login: expect HTTP 401
+curl -i https://<backend>.up.railway.app/api/v1/safety/snapshot
 
-# Device route without a token: expect HTTP 401
-curl -i -X POST https://<backend>.up.railway.app/api/v1/device/telemetry \
+# Dashboard read with the backend login: expect HTTP 200 + JSON
+curl -i -u "$SURAKSHA_DASHBOARD_USER:$SURAKSHA_DASHBOARD_PASSWORD" \
+  https://<backend>.up.railway.app/api/v1/safety/snapshot
+
+# Buzzer command without login: expect HTTP 401
+curl -i -X POST https://<backend>.up.railway.app/api/v1/device/buzzer \
+  -H "Content-Type: application/json" -d '{"action":"MUTE"}'
+
+# Buzzer command with login: expect HTTP 200 + PENDING
+curl -i -u "$SURAKSHA_DASHBOARD_USER:$SURAKSHA_DASHBOARD_PASSWORD" \
+  -X POST https://<backend>.up.railway.app/api/v1/device/buzzer \
+  -H "Content-Type: application/json" -d '{"action":"MUTE"}'
+
+# Device route without a token: expect HTTP 401, even with dashboard login
+curl -i -u "$SURAKSHA_DASHBOARD_USER:$SURAKSHA_DASHBOARD_PASSWORD" \
+  -X POST https://<backend>.up.railway.app/api/v1/device/telemetry \
   -H "Content-Type: application/json" -d "{}"
 
-# Device command poll with the token: expect HTTP 200
-curl -i -H "X-Device-Token: <token>" \
+# Device command poll with the device token: expect HTTP 200
+curl -i -H "X-Device-Token: <device-token>" \
   "https://<backend>.up.railway.app/api/v1/device/commands?deviceId=SURAKSHA-X-ESP32"
 ```
 
-Do not continue if health does not return `UP` or the database connection fails. Check Railway deploy logs for MySQL authentication or memory errors.
+Do not continue if health does not return `UP`, if the dashboard read with the correct login is not `200`, or if the database connection fails. Check Railway deploy logs for MySQL authentication or memory errors.
 
 ---
 
@@ -116,6 +133,8 @@ Do not continue if health does not return `UP` or the database connection fails.
 4. The site is `https://kyashmitha12-blip.github.io/SURAKSHA-X/`.
 
 The workflow builds with `VITE_BASE_PATH=/SURAKSHA-X/` and `VITE_API_BASE_URL=${{ vars.RAILWAY_API_URL }}`. For the Docker/nginx dashboard nothing changes: the API base stays empty and `/api` is same-origin.
+
+The Pages build contains **no** dashboard username, dashboard password or device token. The site shows a sign-in form on first load; enter the backend's `SURAKSHA_DASHBOARD_USER` / `SURAKSHA_DASHBOARD_PASSWORD` there. Credentials stay in that browser tab's memory, are sent only over HTTPS, and are cleared on sign-out or reload. Do not add `SURAKSHA_DASHBOARD_*` to `RAILWAY_API_URL` or any `VITE_*` variable.
 
 If the workflow is skipped, `RAILWAY_API_URL` is missing. If the deploy step fails because Pages is not enabled, set the source to **GitHub Actions** as above and rerun.
 
@@ -143,7 +162,7 @@ If the workflow is skipped, `RAILWAY_API_URL` is missing. If the deploy step fai
    HTTPS: clock synchronized for certificate validation.
    WiFi POST accepted (HTTP 201).
    ```
-5. The dashboard should show new readings about once per second. If it shows stale telemetry, check the serial log, `BACKEND_HOST`, and the token.
+5. The dashboard should show new readings about once per second after you sign in with `SURAKSHA_DASHBOARD_USER` / `SURAKSHA_DASHBOARD_PASSWORD`. If it shows stale telemetry, check the serial log, `BACKEND_HOST`, and the token.
 
 Railway's certificate is publicly trusted; the firmware still validates it and waits for NTP. It never uses `setInsecure()`.
 
@@ -158,11 +177,19 @@ Railway's certificate is publicly trusted; the firmware still validates it and w
 
 ---
 
-## 8. Security limitation (read)
+## 8. Security model (read)
 
-Railway exposes the backend over public HTTPS. CORS only controls which browser origins may read responses; it does **not** authenticate callers. Anyone who knows the Railway URL can call the read endpoints and the dashboard buzzer endpoint with `curl`. Only `/api/v1/device/telemetry` and `/api/v1/device/commands*` require the device token.
+The Railway backend is public, so authentication is enforced by the application, not by CORS.
 
-Do not treat this setup as protected health data. If the data or buzzer control must be private, add authentication (for example an authenticated reverse proxy or application login) before using it with real people, or keep the Oracle Cloud Caddy Basic-auth deployment.
+- **Dashboard and buzzer login:** every user-facing `/api/**` route requires HTTP Basic credentials configured by `SURAKSHA_DASHBOARD_USER` and `SURAKSHA_DASHBOARD_PASSWORD`. This includes snapshots, alerts, risk history, sensor latest/history, thresholds, acknowledge, notifications, simulation/serial controls, and `/api/v1/device/buzzer*`. Without the correct login the backend returns HTTP 401 (or 403); missing server credentials fail closed, so these routes remain locked. If only one of the two is set, or the password is shorter than 12 characters or a `change_me`/`paste_` placeholder, the backend refuses to start rather than accepting a weak login.
+- **ESP32 trust:** `/api/v1/device/telemetry`, `/api/v1/device/commands`, and `/api/v1/device/commands/**` are intentionally outside the dashboard login because the firmware cannot use it. `DeviceTokenFilter` still requires `X-Device-Token` on every one of those calls. Dashboard credentials do **not** substitute for the device token.
+- **Legacy LAN ingestion:** `POST /api/v1/sensors/readings` stays open only when `SURAKSHA_DEVICE_TOKEN` is empty (trusted local LAN). On Railway the token is set, so this route also requires `X-Device-Token`.
+- **Health:** `/actuator/health` is public for Railway's healthcheck. Other actuator routes require the dashboard login.
+- **CORS:** exact origin only, and `Authorization` is an allowed request header for the Pages preflight. CORS is not authentication.
+- **Credentials in transit:** Basic credentials travel over HTTPS. The static Pages bundle has no credentials; the browser holds the entered value in memory and sends it with each API request. There is no server-side session or cookie.
+- **Limits:** there is no MFA, rate limiting or per-user audit. Use a long unique password, do not reuse it, and treat this as a demonstration/test deployment rather than protected health data.
+
+The ESP32 device token is separate from the dashboard password. Rotating either one does not change the other.
 
 ---
 
@@ -177,5 +204,8 @@ Do not treat this setup as protected health data. If the data or buzzer control 
 | Pages workflow skipped | Set repository variable `RAILWAY_API_URL`. |
 | Pages shows 404 for assets | `VITE_BASE_PATH` must be `/SURAKSHA-X/` for this repository name. |
 | Browser CORS error | `SURAKSHA_CORS_ALLOWED_ORIGINS` must be exactly `https://kyashmitha12-blip.github.io` (no path, no trailing slash). |
+| Dashboard returns 401 | Set both `SURAKSHA_DASHBOARD_USER` and `SURAKSHA_DASHBOARD_PASSWORD` on the backend, redeploy, then sign in on the Pages site. Missing credentials fail closed. |
+| Buzzer returns 401 | The buzzer route is dashboard-only; sign in with the dashboard login. It does not use `X-Device-Token`. |
+| Pages login works in `curl` but not the browser | Check the Pages origin in CORS and that `Authorization` preflight succeeds; the build must contain only `RAILWAY_API_URL`, not credentials. |
 | Dashboard offline after idle | Railway woke the service slowly; reload once after it starts. |
 | ESP32 `HTTP 401` | Token mismatch between `secrets.h` and Railway. Reflash after changing either. |
