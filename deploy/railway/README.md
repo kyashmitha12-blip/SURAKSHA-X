@@ -19,7 +19,7 @@ From Railway's published Free plan:
 Consequences for SURAKSHA-X:
 
 - The backend is tuned to a 60% heap (`-XX:MaxRAMPercentage=60`) so it fits a 0.5 GB service. MySQL in 0.5 GB is tight but workable for this small dataset.
-- A continuously transmitting ESP32 keeps the backend and MySQL awake around the clock. Two 0.5 GB services awake 24/7 will exceed $5/month and stop before month end. Dashboard usage that is intermittent is cheaper because idle services sleep.
+- A continuously transmitting ESP32 keeps the backend and MySQL awake around the clock. At Railway's published rates ($10/GB-month RAM, $20/vCPU-month), two 0.5 GB services awake 24/7 cost roughly $10/month in RAM alone before CPU and egress. The $5 allowance therefore lasts about two weeks of continuous operation, less under CPU load; services can stop before month end. Dashboard usage that is intermittent is cheaper because idle services sleep.
 - The database volume is only 0.5 GB. Current readings are small, but long-term history growth is limited.
 - This is a demonstration deployment, not an always-on medical or safety service.
 
