@@ -1,0 +1,38 @@
+{
+	email {$ACME_EMAIL}
+	admin off
+	# Pin the ACME issuer to Let's Encrypt so the ESP32 trust anchors match.
+	acme_ca https://acme-v02.api.letsencrypt.org/directory
+}
+
+{$DOMAIN} {
+	encode gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+
+	# Device telemetry and buzzer command polling use a backend device token,
+	# not the dashboard Basic-auth login.
+	@device_api path /api/v1/device/telemetry /api/v1/device/commands /api/v1/device/commands/*
+	handle @device_api {
+		reverse_proxy backend:8080
+	}
+
+	# Everything else is the dashboard and requires the admin login.
+	handle {
+		basic_auth {
+			{$ADMIN_USER} {$ADMIN_PASSWORD_HASH}
+		}
+		reverse_proxy web:80
+	}
+}

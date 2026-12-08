@@ -1,0 +1,120 @@
+name: suraksha-x-prod
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    stop_grace_period: 1m
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-suraksha_x}
+      MYSQL_USER: ${MYSQL_APP_USER:?set MYSQL_APP_USER in .env}
+      MYSQL_PASSWORD: ${MYSQL_APP_PASSWORD:?set MYSQL_APP_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - internal
+    expose:
+      - "3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    logging: *default-logging
+
+  backend:
+    build:
+      context: ../..
+      dockerfile: suraksha-backend/Dockerfile
+    restart: unless-stopped
+    environment:
+      DB_URL: "jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-suraksha_x}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+      DB_USERNAME: ${MYSQL_APP_USER:?set MYSQL_APP_USER in .env}
+      DB_PASSWORD: ${MYSQL_APP_PASSWORD:?set MYSQL_APP_PASSWORD in .env}
+      SURAKSHA_DEVICE_TOKEN: ${SURAKSHA_DEVICE_TOKEN:?set SURAKSHA_DEVICE_TOKEN in .env}
+      SURAKSHA_SERIAL_AUTO_CONNECT: "false"
+      SURAKSHA_NOTIFY_PROVIDER: ${SURAKSHA_NOTIFY_PROVIDER:-NONE}
+      SURAKSHA_NOTIFY_DRY_RUN: ${SURAKSHA_NOTIFY_DRY_RUN:-true}
+      SURAKSHA_NOTIFY_RECIPIENT: ${SURAKSHA_NOTIFY_RECIPIENT:-}
+      SURAKSHA_NOTIFY_WEBHOOK_URL: ${SURAKSHA_NOTIFY_WEBHOOK_URL:-}
+      SURAKSHA_TWILIO_ACCOUNT_SID: ${SURAKSHA_TWILIO_ACCOUNT_SID:-}
+      SURAKSHA_TWILIO_AUTH_TOKEN: ${SURAKSHA_TWILIO_AUTH_TOKEN:-}
+      SURAKSHA_TWILIO_FROM_NUMBER: ${SURAKSHA_TWILIO_FROM_NUMBER:-}
+    networks:
+      - internal
+      - device
+    expose:
+      - "8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    logging: *default-logging
+
+  web:
+    build:
+      context: ../../suraksha-web-dashboard
+    restart: unless-stopped
+    networks:
+      - edge
+      - internal
+    expose:
+      - "80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    logging: *default-logging
+
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+      ADMIN_USER: ${ADMIN_USER:?set ADMIN_USER in .env}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:?set ADMIN_PASSWORD_HASH in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - public
+      - edge
+      - device
+    depends_on:
+      web:
+        condition: service_started
+    logging: *default-logging
+
+networks:
+  public:
+  edge:
+    internal: true
+  device:
+    internal: true
+  internal:
+    internal: true
+
+volumes:
+  mysql-data:
+  caddy-data:
+  caddy-config:

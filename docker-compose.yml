@@ -1,0 +1,66 @@
+name: suraksha-x
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: suraksha-x-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-suraksha_x}
+      MYSQL_USER: ${MYSQL_APP_USER:-suraksha}
+      MYSQL_PASSWORD: ${MYSQL_APP_PASSWORD:-change_me}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change_me_root}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  backend:
+    build:
+      context: .
+      dockerfile: suraksha-backend/Dockerfile
+    container_name: suraksha-x-backend
+    restart: unless-stopped
+    environment:
+      DB_URL: "jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-suraksha_x}?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+      DB_USERNAME: ${MYSQL_APP_USER:-suraksha}
+      DB_PASSWORD: ${MYSQL_APP_PASSWORD:-change_me}
+      SURAKSHA_SERIAL_AUTO_CONNECT: "false"
+      SURAKSHA_NOTIFY_PROVIDER: ${SURAKSHA_NOTIFY_PROVIDER:-NONE}
+      SURAKSHA_NOTIFY_DRY_RUN: ${SURAKSHA_NOTIFY_DRY_RUN:-true}
+      SURAKSHA_NOTIFY_RECIPIENT: ${SURAKSHA_NOTIFY_RECIPIENT:-}
+      SURAKSHA_TWILIO_ACCOUNT_SID: ${SURAKSHA_TWILIO_ACCOUNT_SID:-}
+      SURAKSHA_TWILIO_AUTH_TOKEN: ${SURAKSHA_TWILIO_AUTH_TOKEN:-}
+      SURAKSHA_TWILIO_FROM_NUMBER: ${SURAKSHA_TWILIO_FROM_NUMBER:-}
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+
+  web:
+    build:
+      context: ./suraksha-web-dashboard
+    container_name: suraksha-x-web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-3000}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  mysql-data:

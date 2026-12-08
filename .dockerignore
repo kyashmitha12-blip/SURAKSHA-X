@@ -1,0 +1,14 @@
+**/target
+**/node_modules
+**/dist
+**/.env
+**/*.log
+.git
+.idea
+.vscode
+logs
+data
+firmware/esp32_suraksha_x/secrets.h
+firmware/esp32_suraksha_x/config.h
+deploy
+**/backups

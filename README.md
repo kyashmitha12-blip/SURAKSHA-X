@@ -1,0 +1,261 @@
+# SURAKSHA-X - Wearable Safety Monitoring Prototype
+
+SURAKSHA-X combines a classic ESP32 sensor node, a Java 21 / Spring Boot backend, local MySQL 8 persistence, a JavaFX desktop dashboard, and an optional React web dashboard that runs in Docker.
+
+**Prototype disclaimer:** the thresholds, fall detector and SMS alerts are experimental. They are not certified occupational-safety or medical limits. The DHT22 measures surrounding air, not body temperature.
+
+## Hardware (Classic ESP32 DevKit V1)
+
+Target board: **ESP32 Dev Module / DOIT ESP32 DEVKIT V1**. Do not select an ESP32-S3 profile.
+
+| Component | GPIO |
+|---|---|
+| DHT22 DATA | 4 |
+| Buzzer signal | 25 |
+| I2C SDA (MPU + OLED) | 21 |
+| I2C SCL (MPU + OLED) | 22 |
+| OLED address | 0x3C |
+| MPU-6500 / MPU-6050 address | 0x68 |
+
+## Environment Thresholds (Prototype)
+
+- Temperature warning at **>= 35°C**, clear at **<= 34°C**.
+- Relative humidity warning at **>= 80% RH**, clear at **<= 77% RH**.
+- A warning starts after **2 consecutive valid readings** and clears after **3 consecutive valid readings** at/below the clear limit.
+- Readings inside the hysteresis band keep the existing state. Invalid DHT22 readings never count.
+- The same conditions drive the local ESP32 buzzer. There is no separate 39°C critical threshold.
+- On startup the backend migrates legacy default rows (33/39°C, 75/90% RH) to the values above.
+
+## Project Structure
+
+- `start-suraksha.bat` - single-click Windows launcher (MySQL check, `.env`, backend, COM port, dashboard).
+- `firmware/esp32_suraksha_x/` - classic ESP32 firmware (`config.example.h`, `secrets.example.h`, sketch).
+- `suraksha-backend/` - Spring Boot 3.3 REST API, serial reader, risk engine, JPA/MySQL persistence.
+- `suraksha-dashboard/` - JavaFX 21 dashboard (live charts, alerts, buzzer controls, SMS status).
+- `suraksha-web-dashboard/` - React + Vite web dashboard (readings, risk status, fall alerts) served by nginx.
+- `docker-compose.yml` - MySQL 8 + backend + web dashboard for local Docker runs.
+- `database/schema.sql` - MySQL 8 schema (Hibernate also applies `ddl-auto=update`).
+
+## Run with Docker (Windows)
+
+Prerequisite: Docker Desktop with the Linux container engine running. Stop any Eclipse/JavaFX backend or other process on port 8080 first; this stack and Eclipse both use 8080.
+
+```powershell
+cd C:\Users\<you>\OneDrive\SURAKSHA-X\extracted\YashSuraksha
+copy .env.example .env      # first run only; skip if .env already exists
+docker compose up -d --build
+docker compose ps
+curl.exe http://localhost:8080/actuator/health
+start http://localhost:3000
+```
+
+Open:
+
+- **Web dashboard:** http://localhost:3000
+- **Backend API / health:** http://localhost:8080/actuator/health
+
+The dashboard is served by nginx, which proxies `/api/` and `/actuator/` to `backend:8080`. Keep the dashboard on the same origin; do not set `VITE_API_BASE_URL`. MySQL is private to the Compose network and persists in the `suraksha-x_mysql-data` volume.
+
+**Shutdown**
+
+```powershell
+docker compose down
+```
+
+Add `-v` only if you also want to delete the database volume (this deletes all stored readings). View logs with `docker compose logs -f backend` or `docker compose logs -f web`.
+
+**Existing database volume:** if you change `MYSQL_APP_PASSWORD` in `.env` after MySQL has already initialized the volume, the existing MySQL user keeps the old password. Keep the current value, update the user manually, or remove the volume (data loss). A `.env` change alone does not rotate the existing database password.
+
+**Device token:** the local Compose file does not set `SURAKSHA_DEVICE_TOKEN`, so `/api/v1/device/telemetry` and `/api/v1/device/commands` are disabled locally. Local LAN telemetry uses the unauthenticated `/api/v1/sensors/readings` endpoint and needs no token. Only enable the device-token paths for a cloud HTTPS deployment.
+
+Note: a Docker container cannot open the Windows COM port of the ESP32. For USB serial ingestion, run the backend from Eclipse instead (stop the Docker backend first). For Docker-based monitoring, use the ESP32 Wi-Fi local HTTP mode and point it at `http://<PC-LAN-IP>:8080`. For cloud, use HTTPS/device-token mode.
+
+### Configuration and secrets
+
+Copy `.env.example` to `.env` and change the placeholder passwords before real use:
+
+```powershell
+copy .env.example .env
+notepad .env
+```
+
+- `.env`, `firmware/esp32_suraksha_x/secrets.h` and `firmware/esp32_suraksha_x/config.h` are ignored by git. Never commit real passwords, Wi-Fi details, phone numbers or Twilio tokens.
+- Compose variables: `MYSQL_DATABASE`, `MYSQL_APP_USER`, `MYSQL_APP_PASSWORD`, `MYSQL_ROOT_PASSWORD`, plus optional `BACKEND_PORT` / `WEB_PORT` if 8080 or 3000 is already taken.
+- Placeholder defaults (for example `change_me`) exist only so a first local `docker compose up --build` succeeds; replace them in `.env`.
+- Twilio/SMS settings are passed through unchanged from `.env`; dry-run remains the default. Docker does not add or alter SMS behaviour.
+- The checked-in examples (`.env.example`, `config.example.h`, `secrets.example.h`, `deploy/oracle-cloud/env.production.example`) contain placeholders only.
+- `firmware/esp32_suraksha_x/config.h` exists on this machine and is ignored; never upload or commit it. If this folder was ever pushed or shared while `config.h` or `.env` was present, rotate the Wi-Fi password and any device, database or Twilio credentials. This folder currently has no Git history, so no committed secret can be identified locally.
+- `.gitignore` also excludes PEM/key/keystore files and local build output.
+
+### Web dashboard data
+
+The web dashboard only displays readings, risk assessments and alerts stored by the backend. It does not generate, replay or hard-code sensor values. Without an ESP32 connected, it shows an honest "no telemetry" / sensor-unavailable state. If you need test data, use the existing Simulation mode (`POST /api/v1/simulation/mode?mode=SIMULATION` and the scenario endpoint); those records are labelled `SIMULATION`.
+
+If the backend has a latest reading but the ESP32 has not reported for more than 15 seconds (or the backend marks it disconnected after its 10-second watchdog), the dashboard shows a **Telemetry is stale** banner with the last reading time and age. It keeps showing the last stored values rather than inventing new ones. Alerts and history failures are reported in their own sections while the snapshot/API status remains accurate.
+
+To run only the web dashboard in dev mode against a backend on port 8080:
+
+```powershell
+cd suraksha-web-dashboard
+npm install
+npm run dev
+```
+
+Vite serves http://localhost:5173 and proxies `/api` to `http://localhost:8080`.
+
+## Cloud deployment (Oracle Cloud Always Free)
+
+The production/cloud setup is prepared but **not deployed**, and it creates no cloud resources by itself. It runs the same web dashboard, backend and MySQL on a single Always Free Ampere instance behind Caddy HTTPS with admin authentication, with MySQL private to the instance. The ESP32 can send real telemetry to it over HTTPS using a separate device token.
+
+A genuinely free, stable public deployment is possible with an **Oracle Cloud Always Free VM plus a free DuckDNS subdomain**. The guide covers the VM, Caddy HTTPS, Basic-auth dashboard, private MySQL and device-token telemetry. It requires your Oracle account, a DuckDNS name and your action; no paid resources and no domain purchase are required. GitHub Pages cannot host Spring Boot or MySQL, and a Quick Tunnel is not a stable deployment.
+
+See [`deploy/oracle-cloud/README.md`](deploy/oracle-cloud/README.md) for the Windows step-by-step guide, free-resource limits, security review and ESP32 token setup. The local `docker compose up` workflow above remains for development only.
+
+### Temporary sharing and Cloudflare Quick Tunnel limitation
+
+A Cloudflare Quick Tunnel is a temporary URL for the laptop-hosted stack. The laptop, Docker Desktop and the tunnel must stay running, and the URL changes after a restart.
+
+`config.yml` is not used by a Quick Tunnel; the "no config.yml" message is normal. To capture the URL, run with a log file and read the `https://*.trycloudflare.com` line:
+
+```powershell
+cloudflared tunnel --url http://localhost:3000 --allowed-mail <your-email> --logfile %TEMP%\suraksha-tunnel.log
+```
+
+**Known limitation:** an email-protected Quick Tunnel currently expires its authenticated session about 5 seconds after the PIN login (upstream cloudflared issue #1752). The HTML can load in the grace window, but the dashboard's polling `fetch` calls are then redirected to `login.trycloudflare.com`; the browser blocks the cross-origin redirect and the dashboard reports "Tunnel sign-in expired" / API OFFLINE. Directly opening an API URL once after login is not proof the dashboard works.
+
+Workable choices:
+
+1. **Oracle Cloud Always Free + DuckDNS** — recommended for a stable public URL; account and VM required, no paid resources.
+2. **Named Cloudflare Tunnel + Cloudflare Access** on a domain you own — email OTP and a stable hostname; domain required.
+3. **Tailscale Serve** — free and private; only devices in your tailnet can open it, and the viewer installs Tailscale.
+4. **Plain Quick Tunnel + application-level password** — only if you accept that the tunnel URL itself is publicly reachable; this conflicts with the earlier "do not make the tunnel unrestricted" constraint.
+
+## ESP32 USB Serial (Default)
+
+1. Copy `firmware/esp32_suraksha_x/config.example.h` to `config.h` if it is missing (git ignores `config.h`), then open `firmware/esp32_suraksha_x/esp32_suraksha_x.ino` in Arduino IDE.
+2. Install libraries: DHT sensor library, Adafruit Unified Sensor, Adafruit GFX, Adafruit SSD1306, ArduinoJson 7.
+3. Select **ESP32 Dev Module**, your COM port, upload speed 921600, monitor 115200.
+4. Upload, then close the Serial Monitor so the backend can open the port.
+5. The sketch prints newline-terminated JSON telemetry and human-readable test lines. Only JSON lines are ingested.
+
+Serial test commands: `E` / `F` / `C` buzzer patterns, `T` rotation demo, `X` stop test, `R` clear fall/test alert, `?` help.
+
+## Wi-Fi Telemetry
+
+### Local LAN mode (plain HTTP)
+
+> **Current local state (verified 2026-12-08):** `firmware/esp32_suraksha_x/config.h` has `ENABLE_WIFI_MODE 0`, `BACKEND_HOST "192.168.1.100"`, `BACKEND_USE_HTTPS 0` and an empty `DEVICE_TOKEN`. The device ID is `SURAKSHA-X-ESP32`. The source will not send Wi-Fi telemetry until you set `ENABLE_WIFI_MODE 1`, set the correct host and reflash. The last stored `HARDWARE` readings in the backend are real, but they are not live.
+
+1. Connect the laptop and ESP32 to the same hotspot or LAN. On the laptop run `ipconfig` and use the **IPv4 address of the adapter on that same network** (for example `192.168.1.23`). Never use `localhost` on the ESP32.
+2. In `config.h` (or `secrets.h` if present) set `#define ENABLE_WIFI_MODE 1`, `#define BACKEND_HOST "<that IPv4>"`, `#define BACKEND_PORT 8080` and `#define BACKEND_USE_HTTPS 0`.
+3. Allow inbound TCP 8080 on Windows Firewall for the Private profile, and make sure the hotspot does not enforce client isolation:
+   ```powershell
+   New-NetFirewallRule -DisplayName "SURAKSHA-X backend 8080" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Private
+   ```
+4. Start Docker (or the Eclipse backend) and verify `http://localhost:8080/actuator/health` is `UP`.
+5. Flash the sketch. The Serial Monitor should show the Wi-Fi connection and the backend should return HTTP 201. Telemetry posts to `http://<LAN-IP>:8080/api/v1/sensors/readings` with `deviceId` `SURAKSHA-X-ESP32`.
+6. Keep PC and ESP32 on the same trusted network. Do **not** port-forward or expose the local HTTP backend to the internet. The local endpoint has no device token and is only safe on a trusted LAN.
+
+If the laptop's IPv4 address changes, update `BACKEND_HOST` and reflash (or reserve a DHCP lease). If the hotspot isolates clients, USB serial or a router without client isolation is required.
+
+### Cloud HTTPS mode (device token)
+
+1. Set `ENABLE_WIFI_MODE 1` in `config.h`.
+2. In `secrets.h`, set `BACKEND_USE_HTTPS 1`, `BACKEND_HOST` to the certificate hostname (no `https://`, no IP), `BACKEND_PORT 443`, and `DEVICE_TOKEN` to the server's `SURAKSHA_DEVICE_TOKEN`. The token must be at least 32 characters and must not start with `change_me` or `PASTE_`; the backend rejects short or placeholder tokens.
+3. The firmware validates the Let's Encrypt certificate chain using `cloud_root_ca.h`; it never calls `setInsecure()`. It also waits for NTP time because TLS checks certificate dates.
+4. Telemetry posts to `https://<host>/api/v1/device/telemetry` with `X-Device-Token`. Buzzer commands poll the token-protected device command path. Caddy's production config exempts only `/api/v1/device/telemetry` and `/api/v1/device/commands*` from Basic auth; the dashboard and all read endpoints stay behind the login.
+5. See [`deploy/oracle-cloud/README.md`](deploy/oracle-cloud/README.md) Section 13 for the server token setup and Windows flashing steps.
+
+USB serial keeps working when Wi-Fi is enabled. If Wi-Fi drops, the firmware retries and continues USB telemetry.
+
+## Buzzer Mute / Unmute
+
+- Dashboard buttons send `MUTE` / `UNMUTE` through the backend.
+- USB mode: newline-terminated commands are written to the open serial port; telemetry confirms the applied state.
+- Wi-Fi mode: the ESP32 polls `/api/v1/device/commands` and posts an acknowledgement to `/api/v1/device/commands/{id}/ack`. In cloud HTTPS mode those requests also carry the device token.
+- Mute only silences the buzzer; sensing and fall detection continue.
+- The mute re-arms automatically when the active alert clears. Unmute restores sound immediately if an alert is still active.
+- The dashboard shows PENDING / CONFIRMED / FAILED command status.
+
+## Caregiver SMS (Twilio)
+
+SMS is sent only for a **confirmed fall from hardware**, once per latched incident. Impact candidates, the rotation demo, simulation mode and repeated telemetry do not send SMS. The firmware generates a `fallIncidentId`; the backend stores it and refuses duplicates.
+
+Development is dry-run by default:
+
+```dotenv
+SURAKSHA_NOTIFY_PROVIDER=TWILIO
+SURAKSHA_NOTIFY_DRY_RUN=true
+SURAKSHA_NOTIFY_RECIPIENT=+10000000000
+SURAKSHA_TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+SURAKSHA_TWILIO_AUTH_TOKEN=replace_with_env_value
+SURAKSHA_TWILIO_FROM_NUMBER=+10000000000
+```
+
+- With `DRY_RUN=true` the backend performs no network call and records status `DRY_RUN`.
+- To send a real SMS, deliberately set `DRY_RUN=false` and supply real values through environment variables. Never commit them.
+- The dashboard shows the latest provider, masked recipient, status, time and error text under System & Hardware Diagnostics.
+
+## Operating Modes
+
+- **HARDWARE_USB** (default): USB serial -> backend -> MySQL -> dashboard.
+- **HARDWARE_WIFI**: local-network HTTP ingestion or authenticated HTTPS cloud ingestion from the ESP32.
+- **SIMULATION**: isolated scenarios (`NORMAL`, `HEAT_WARNING`, `HIGH_HEAT_RISK`, `POTENTIAL_FALL`, `CONFIRMED_FALL`, `UNUSUAL_INACTIVITY`, `SENSOR_DISCONNECTED`, `MISSING_INVALID_DATA`). Simulation never sends SMS.
+
+## Run in Eclipse
+
+The JavaFX dashboard is unchanged and still runs from Eclipse. Docker runs the separate web dashboard only.
+
+1. Import the parent Maven project (`pom.xml`) as an Existing Maven Project.
+2. Use JDK 21 for both projects.
+3. Backend: run `com.surakshax.backend.SurakshaBackendApplication` with environment variables `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` (see `.env.example`). It listens on port 8080.
+4. Dashboard: run `com.surakshax.dashboard.SurakshaDashboardApp` (JavaFX). If needed, add VM options:
+   `--module-path <javafx-sdk>/lib --add-modules javafx.controls,javafx.fxml`
+   or run `mvn -pl suraksha-dashboard javafx:run`.
+5. Optional: set `SURAKSHA_BACKEND_URL=http://localhost:8080` if the backend uses another host/port.
+
+## Safe Testing Without a Real SMS
+
+1. Keep `SURAKSHA_NOTIFY_DRY_RUN=true` (the default). A confirmed hardware fall produces a `DRY_RUN` notification row and no message is sent.
+2. Use Simulation -> `CONFIRMED_FALL` to see the dashboard fall state; simulation does not notify caregivers.
+3. Use the firmware rotation demo (`T`) to verify the buzzer only; it never sends SMS.
+4. Only after verifying the flow, set `DRY_RUN=false` with a test/verified recipient.
+
+## GitHub and CI
+
+- `.github/workflows/ci.yml` runs backend tests with the H2 test profile (no MySQL), the React production build, and `docker compose config --quiet`.
+- `.gitignore` excludes `.env`, `firmware/esp32_suraksha_x/config.h`, `firmware/esp32_suraksha_x/secrets.h`, build output, `node_modules`, `dist`, and key/keystore files.
+- This folder currently has **no `.git` directory and no remote**. Do not run `git add .` until you confirm `config.h`/`.env` are ignored and `git status` shows no secrets. To publish:
+
+```powershell
+git init -b main
+git add .
+git status --short
+git commit -m "Prepare SURAKSHA-X for GitHub"
+git remote add origin https://github.com/<your-account>/<your-repo>.git
+git push -u origin main
+```
+
+Replace the remote with your own SURAKSHA-X repository. If a repository already exists, do not create a second one; add the correct remote and review `git status` before pushing.
+
+## Quick troubleshooting
+
+- **API OFFLINE at localhost:3000:** run `docker compose ps`, `docker compose logs backend`, and `curl.exe http://localhost:3000/api/v1/safety/snapshot`. The dashboard now names the failing path.
+- **Port 8080 in use:** stop the Eclipse/JavaFX backend or the Docker backend; do not run both.
+- **Telemetry stale:** check the ESP32 Serial Monitor, same hotspot/LAN, Windows Firewall TCP 8080 and `BACKEND_HOST`; the dashboard shows the last reading age.
+- **Tunnel shows "Tunnel sign-in expired":** expected with `--allowed-mail` Quick Tunnels until upstream issue #1752 is fixed; use Oracle Always Free, a named tunnel with Access, or Tailscale Serve.
+- **Public URL changed:** Quick Tunnel URLs are ephemeral; only a named tunnel or the Oracle deployment is stable.
+
+## Tests
+
+```powershell
+mvn -B -pl suraksha-backend -am verify
+```
+
+The backend tests use the H2 test profile in `suraksha-backend/src/test/resources/application.properties`; MySQL is not required. Verify the dashboard build separately:
+
+```powershell
+cd suraksha-web-dashboard
+npm ci
+npm run build
+```
