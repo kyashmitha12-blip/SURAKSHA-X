@@ -15,7 +15,10 @@ import java.time.Instant;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = "suraksha.device.token=test-device-token-0123456789abcdef")
+@SpringBootTest(properties = {
+        "suraksha.device.token=test-device-token-0123456789abcdef",
+        "suraksha.cors.allowed-origins=https://kyashmitha12-blip.github.io"
+})
 @AutoConfigureMockMvc
 class SurakshaApiIntegrationTest {
 
@@ -24,6 +27,20 @@ class SurakshaApiIntegrationTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Test
+    void corsAllowsOnlyTheGitHubPagesOrigin() throws Exception {
+        mockMvc.perform(options("/api/v1/safety/snapshot")
+                        .header("Origin", "https://kyashmitha12-blip.github.io")
+                        .header("Access-Control-Request-Method", "GET"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "https://kyashmitha12-blip.github.io"));
+
+        mockMvc.perform(options("/api/v1/safety/snapshot")
+                        .header("Origin", "https://evil.example")
+                        .header("Access-Control-Request-Method", "GET"))
+                .andExpect(status().isForbidden());
+    }
 
     @Test
     void hardwareIngestionSnapshotHistoryAndDuplicatePrevention() throws Exception {

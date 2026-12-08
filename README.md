@@ -103,7 +103,21 @@ npm run dev
 
 Vite serves http://localhost:5173 and proxies `/api` to `http://localhost:8080`.
 
-## Cloud deployment (Oracle Cloud Always Free)
+## Deployment options
+
+### Railway Free + GitHub Pages (requested setup)
+
+Status: **prepared, not deployed.** The React dashboard is built for the GitHub Pages repository path, the Spring Boot backend and MySQL are prepared for Railway, and MySQL stays on Railway's private network. Both external steps require your Railway account and GitHub Pages settings.
+
+- Dashboard build: `VITE_BASE_PATH=/SURAKSHA-X/`, `VITE_API_BASE_URL=https://<backend>.up.railway.app`; the local Docker dashboard still uses same-origin `/api`.
+- Backend: honors Railway's injected `PORT`, allows CORS only from `https://kyashmitha12-blip.github.io`, and keeps the device-token filter on `/api/v1/device/*`.
+- Deploy workflow: [`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs only after the repository variable `RAILWAY_API_URL` is set.
+- Free-plan limits: $5 usage/month, 0.5 GB RAM per service, 0.5 GB MySQL volume, services sleep when idle, and services stop when credit runs out. Continuous ESP32 telemetry keeps both services awake and is likely to exhaust the monthly credit; this is not an always-on service.
+- Security: the Railway backend is public. CORS is not authentication, so read endpoints and the buzzer endpoint are callable by anyone with the URL. Do not use this setup for sensitive data without adding authentication.
+
+See [`deploy/railway/README.md`](deploy/railway/README.md) for the exact Railway, Pages and ESP32 steps.
+
+### Oracle Cloud Always Free
 
 The production/cloud setup is prepared but **not deployed**, and it creates no cloud resources by itself. It runs the same web dashboard, backend and MySQL on a single Always Free Ampere instance behind Caddy HTTPS with admin authentication, with MySQL private to the instance. The ESP32 can send real telemetry to it over HTTPS using a separate device token.
 
@@ -116,12 +130,14 @@ See [`deploy/oracle-cloud/README.md`](deploy/oracle-cloud/README.md) for the Win
 | Part | Status |
 |---|---|
 | GitHub source published | Yes — this repository |
-| Server deployed with a public HTTPS URL | No — no Oracle Cloud VM is created or configured yet |
-| Live ESP32 telemetry through the public dashboard | Not verified — needs the server and a flashed device |
+| Railway backend + MySQL | Not deployed — requires your Railway sign-in |
+| GitHub Pages dashboard | Not deployed — workflow waits for `RAILWAY_API_URL` |
+| Oracle Cloud VM deployment | Not deployed — no VM is created or configured |
+| Live ESP32 telemetry through a public backend | Not verified — needs a deployed server and a flashed device |
 
-Do not treat a local `http://localhost:3000` dashboard, a repository link, or a temporary tunnel as a completed deployment.
+Do not treat a local `http://localhost:3000` dashboard, a repository link, a Pages page showing API offline, or a temporary tunnel as a completed deployment.
 
-### Optional GitHub Actions deployment
+### Optional GitHub Actions deployment (Oracle Cloud)
 
 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) can update an existing server on every push to `main`. It is **skipped by default** and only runs when the repository variable `DEPLOY_ENABLED` is `true` and these repository secrets exist:
 
@@ -184,7 +200,7 @@ If the laptop's IPv4 address changes, update `BACKEND_HOST` and reflash (or rese
 > Do not flash cloud mode until the Oracle deployment is running and `nslookup <DOMAIN>` returns the server IP. A hostname on the certificate is required; `https://<IP>` will fail certificate validation.
 
 1. Set `ENABLE_WIFI_MODE 1` in `config.h`.
-2. In `secrets.h`, set `BACKEND_USE_HTTPS 1`, `BACKEND_HOST` to the certificate hostname (no `https://`, no IP), `BACKEND_PORT 443`, and `DEVICE_TOKEN` to the server's `SURAKSHA_DEVICE_TOKEN`. The token must be at least 32 characters and must not start with `change_me` or `PASTE_`; the backend rejects short or placeholder tokens.
+2. In `secrets.h`, set `BACKEND_USE_HTTPS 1`, `BACKEND_HOST` to the certificate hostname (no `https://`, no IP), `BACKEND_PORT 443`, and `DEVICE_TOKEN` to the server's `SURAKSHA_DEVICE_TOKEN`. For Railway use `<service>.up.railway.app`; for Oracle use your DNS name. The token must be at least 32 characters and must not start with `change_me` or `PASTE_`; the backend rejects short or placeholder tokens.
 3. The firmware validates the Let's Encrypt certificate chain using `cloud_root_ca.h`; it never calls `setInsecure()`. It also waits for NTP time because TLS checks certificate dates.
 4. Telemetry posts to `https://<host>/api/v1/device/telemetry` with `X-Device-Token`. Buzzer commands poll the token-protected device command path. Caddy's production config exempts only `/api/v1/device/telemetry` and `/api/v1/device/commands*` from Basic auth; the dashboard and all read endpoints stay behind the login.
 5. See [`deploy/oracle-cloud/README.md`](deploy/oracle-cloud/README.md) Section 13 for the server token setup and Windows flashing steps.

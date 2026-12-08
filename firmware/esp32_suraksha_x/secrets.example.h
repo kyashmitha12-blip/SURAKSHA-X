@@ -17,9 +17,11 @@
 
 // Cloud HTTPS mode: comment out the local block above, then uncomment this.
 // BACKEND_HOST must exactly match the certificate hostname (not an IP).
-// Get the token from SURAKSHA_DEVICE_TOKEN in the server's .env file.
+// Get the token from SURAKSHA_DEVICE_TOKEN in the server environment.
+// Railway: use the generated host, e.g. "suraksha-x-production.up.railway.app"
+// Oracle:  use your DNS name, e.g. "suraksha-x.duckdns.org"
 // #define BACKEND_USE_HTTPS 1
-// #define BACKEND_HOST "suraksha-x.duckdns.org"
+// #define BACKEND_HOST "suraksha-x-production.up.railway.app"
 // #define BACKEND_PORT 443
 // #define DEVICE_TOKEN "PASTE_SURAKSHA_DEVICE_TOKEN_HERE"
 
