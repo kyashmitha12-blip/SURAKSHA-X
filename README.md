@@ -1,6 +1,14 @@
 # SURAKSHA-X - Wearable Safety Monitoring Prototype
 
-SURAKSHA-X combines a classic ESP32 sensor node, a Java 21 / Spring Boot backend, local MySQL 8 persistence, a JavaFX desktop dashboard, and an optional React web dashboard that runs in Docker.
+SURAKSHA-X combines a classic ESP32 sensor node, a Java 21 / Spring Boot backend, MySQL 8 persistence, a JavaFX desktop dashboard, and a React web dashboard. Locally the stack runs with Docker or Eclipse; publicly, the web dashboard is a static GitHub Pages site and the backend + MySQL run on Railway.
+
+**Live deployment**
+
+- **Public dashboard (no sign-in, read-only):** <https://kyashmitha12-blip.github.io/SURAKSHA-X/>
+- **Backend API / health:** <https://backend-production-2bab67d7.up.railway.app> (health at `/actuator/health`)
+- **Source repository:** <https://github.com/kyashmitha12-blip/SURAKSHA-X>
+
+Dashboard viewing and read-only data (current status, sensor readings, alerts, history) need no login. Operator actions (buzzer, alert acknowledgement, threshold edits, simulation/serial controls) remain protected by the backend dashboard login. ESP32 telemetry and command polling always require the device token.
 
 **Prototype disclaimer:** the thresholds, fall detector and SMS alerts are experimental. They are not certified occupational-safety or medical limits. The DHT22 measures surrounding air, not body temperature.
 
@@ -32,7 +40,7 @@ Target board: **ESP32 Dev Module / DOIT ESP32 DEVKIT V1**. Do not select an ESP3
 - `firmware/esp32_suraksha_x/` - classic ESP32 firmware (`config.example.h`, `secrets.example.h`, sketch).
 - `suraksha-backend/` - Spring Boot 3.3 REST API, serial reader, risk engine, JPA/MySQL persistence.
 - `suraksha-dashboard/` - JavaFX 21 dashboard (live charts, alerts, buzzer controls, SMS status).
-- `suraksha-web-dashboard/` - React + Vite web dashboard (readings, risk status, fall alerts) served by nginx.
+- `suraksha-web-dashboard/` - React + Vite web dashboard (read-only readings, risk status, fall alerts); deployed publicly on GitHub Pages and served by nginx for local Docker runs.
 - `docker-compose.yml` - MySQL 8 + backend + web dashboard for local Docker runs.
 - `database/schema.sql` - MySQL 8 schema (Hibernate also applies `ddl-auto=update`).
 
@@ -54,7 +62,7 @@ Open:
 - **Web dashboard:** http://localhost:3000
 - **Backend API / health:** http://localhost:8080/actuator/health
 
-The dashboard is served by nginx, which proxies `/api/` and `/actuator/` to `backend:8080`. Keep the dashboard on the same origin; do not set `VITE_API_BASE_URL`. MySQL is private to the Compose network and persists in the `suraksha-x_mysql-data` volume.
+The dashboard is served by nginx, which proxies `/api/` and `/actuator/` to `backend:8080`. Keep the dashboard on the same origin; do not set `VITE_API_BASE_URL`. MySQL is private to the Compose network and persists in the `suraksha-x_mysql-data` volume. The local dashboard uses the same public read-only build as GitHub Pages, so it opens without a sign-in screen; enable the dashboard login (below) to use operator actions against the local backend.
 
 `SURAKSHA_DASHBOARD_USER` and `SURAKSHA_DASHBOARD_PASSWORD` are optional for viewing: the web dashboard is public read-only and loads status, sensor readings, alerts and history without a sign-in screen. Set both variables to unlock operator actions (buzzer, alert acknowledgement, threshold edits, simulation/serial controls) through the API. If both are empty, those actions stay locked (HTTP 401) while reads remain public.
 
@@ -88,12 +96,12 @@ notepad .env
 - Placeholder defaults (for example `change_me`) exist only so a first local `docker compose up --build` succeeds; replace them in `.env`.
 - Twilio/SMS settings are passed through unchanged from `.env`; dry-run remains the default. Docker does not add or alter SMS behaviour.
 - The checked-in examples (`.env.example`, `config.example.h`, `secrets.example.h`, `deploy/oracle-cloud/env.production.example`) contain placeholders only.
-- `firmware/esp32_suraksha_x/config.h` exists on this machine and is ignored; never upload or commit it. If this folder was ever pushed or shared while `config.h` or `.env` was present, rotate the Wi-Fi password and any device, database or Twilio credentials. This folder currently has no Git history, so no committed secret can be identified locally.
+- `firmware/esp32_suraksha_x/config.h` exists on this machine and is ignored; never upload or commit it. This folder is the Git repository for <https://github.com/kyashmitha12-blip/SURAKSHA-X> (`main`). If this folder was ever pushed or shared while `config.h` or `.env` was present, rotate the Wi-Fi password and any device, database or Twilio credentials. Review `git status` before any broad `git add` to confirm no secret is staged.
 - `.gitignore` also excludes PEM/key/keystore files and local build output.
 
 ### Web dashboard data
 
-The web dashboard only displays readings, risk assessments and alerts stored by the backend. It does not generate, replay or hard-code sensor values. Without an ESP32 connected, it shows an honest "no telemetry" / sensor-unavailable state. If you need test data, use the existing Simulation mode (`POST /api/v1/simulation/mode?mode=SIMULATION` and the scenario endpoint); those records are labelled `SIMULATION`.
+The web dashboard only displays readings, risk assessments and alerts stored by the backend. It does not generate, replay or hard-code sensor values. Without an ESP32 connected, it shows an honest "no telemetry" / sensor-unavailable state. If you need test data, use the existing Simulation mode with the dashboard login (`POST /api/v1/simulation/mode?mode=SIMULATION` and the scenario endpoint); those records are labelled `SIMULATION`.
 
 If the backend has a latest reading but the ESP32 has not reported for more than 15 seconds (or the backend marks it disconnected after its 10-second watchdog), the dashboard shows a **Telemetry is stale** banner with the last reading time and age. It keeps showing the last stored values rather than inventing new ones. Alerts and history failures are reported in their own sections while the snapshot/API status remains accurate.
 
@@ -109,14 +117,14 @@ Vite serves http://localhost:5173 and proxies `/api` to `http://localhost:8080`.
 
 ## Deployment options
 
-### Railway Free + GitHub Pages (requested setup)
+### Railway Free + GitHub Pages (current public deployment)
 
-Status: **deployed** on Railway Free with the dashboard on GitHub Pages. The React dashboard is built for the GitHub Pages repository path, the Spring Boot backend and MySQL run on Railway, and MySQL stays on Railway's private network.
+Status: **deployed** on Railway Free with the dashboard on GitHub Pages. The dashboard is <https://kyashmitha12-blip.github.io/SURAKSHA-X/>; the backend is <https://backend-production-2bab67d7.up.railway.app>. The React dashboard is built for the Pages repository path, the Spring Boot backend and MySQL run on Railway, and MySQL stays on Railway's private network.
 
-- Dashboard build: `VITE_BASE_PATH=/SURAKSHA-X/`, `VITE_API_BASE_URL=https://<backend>.up.railway.app`; the local Docker dashboard still uses same-origin `/api`. No username, password or device token is placed in the Pages build.
+- Dashboard build: `VITE_BASE_PATH=/SURAKSHA-X/` and `VITE_API_BASE_URL=https://backend-production-2bab67d7.up.railway.app`; the local Docker dashboard still uses same-origin `/api`. No username, password or device token is placed in the Pages build.
 - Dashboard access: public and read-only. The Pages site opens without a sign-in screen and loads status, readings, alerts and history from the Railway backend. Buzzer and other action controls are not shipped in the public build.
 - Backend: honors Railway's injected `PORT`, allows CORS only from `https://kyashmitha12-blip.github.io`, and keeps the device-token filter on the ESP32 paths.
-- Deploy workflow: [`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs only after the repository variable `RAILWAY_API_URL` is set.
+- Deploy workflow: [`.github/workflows/pages.yml`](.github/workflows/pages.yml) builds and deploys on pushes to `main`; repository variable `RAILWAY_API_URL` is set to the backend origin above.
 - Free-plan limits: $5 usage/month, 0.5 GB RAM per service, 0.5 GB MySQL volume, services sleep when idle, and services stop when credit runs out. Continuous ESP32 telemetry keeps both services awake and is likely to exhaust the monthly credit; this is not an always-on service.
 - Security: GET `/api/v1/safety/snapshot`, `/api/v1/safety/alerts`, `/api/v1/safety/risk-history`, `/api/v1/sensors/latest` and `/api/v1/sensors/history` are public read-only. All other `/api/**` routes (buzzer, acknowledgement, thresholds, simulation, serial, notifications) require `SURAKSHA_DASHBOARD_USER` / `SURAKSHA_DASHBOARD_PASSWORD`. CORS is still exact-origin, but it is not used as authentication. ESP32 telemetry and command polling remain separately protected by `X-Device-Token`.
 
@@ -124,9 +132,9 @@ See [`deploy/railway/README.md`](deploy/railway/README.md) for the exact Railway
 
 ### Oracle Cloud Always Free
 
-The production/cloud setup is prepared but **not deployed**, and it creates no cloud resources by itself. It runs the same web dashboard, backend and MySQL on a single Always Free Ampere instance behind Caddy HTTPS with admin authentication, with MySQL private to the instance. The ESP32 can send real telemetry to it over HTTPS using a separate device token.
+The current public deployment is Railway + GitHub Pages (above). An alternative production/cloud setup is prepared but **not deployed**, and it creates no cloud resources by itself. It runs the same web dashboard, backend and MySQL on a single Always Free Ampere instance behind Caddy HTTPS with admin authentication, with MySQL private to the instance. The ESP32 can send real telemetry to it over HTTPS using a separate device token.
 
-A genuinely free, stable public deployment is possible with an **Oracle Cloud Always Free VM plus a free DuckDNS subdomain**. The guide covers the VM, Caddy HTTPS, Basic-auth dashboard, private MySQL and device-token telemetry. It requires your Oracle account, a DuckDNS name and your action; no paid resources and no domain purchase are required. GitHub Pages cannot host Spring Boot or MySQL, and a Quick Tunnel is not a stable deployment.
+The Oracle path is a genuinely free, stable VM option with an **Oracle Cloud Always Free instance plus a free DuckDNS subdomain**. The guide covers the VM, Caddy HTTPS, Basic-auth dashboard, private MySQL and device-token telemetry. It requires your Oracle account, a DuckDNS name and your action; no paid resources and no domain purchase are required. GitHub Pages cannot host Spring Boot or MySQL, and a Quick Tunnel is not a stable deployment.
 
 See [`deploy/oracle-cloud/README.md`](deploy/oracle-cloud/README.md) for the Windows step-by-step guide, free-resource limits, security review and ESP32 token setup. The local `docker compose up` workflow above remains for development only.
 
@@ -140,7 +148,7 @@ See [`deploy/oracle-cloud/README.md`](deploy/oracle-cloud/README.md) for the Win
 | Oracle Cloud VM deployment | Not deployed — no VM is created or configured |
 | Live ESP32 telemetry through a public backend | Not verified — needs the device token set on Railway and a flashed device |
 
-Do not treat a local `http://localhost:3000` dashboard, a repository link, a Pages page showing API offline, or a temporary tunnel as a completed deployment.
+The deployed system is only "live" when the Pages dashboard shows API ONLINE and either fresh readings or an honest "no telemetry" state sourced from the backend. A local `http://localhost:3000` dashboard, a repository link, or a temporary tunnel is not the public deployment.
 
 ### Optional GitHub Actions deployment (Oracle Cloud)
 
@@ -202,19 +210,19 @@ If the laptop's IPv4 address changes, update `BACKEND_HOST` and reflash (or rese
 
 ### Cloud HTTPS mode (device token)
 
-> Do not flash cloud mode until the Oracle deployment is running and `nslookup <DOMAIN>` returns the server IP. A hostname on the certificate is required; `https://<IP>` will fail certificate validation.
+> The Railway backend is already deployed. Before flashing, confirm the device token is set on Railway (it is currently required before device routes accept traffic) and that `nslookup backend-production-2bab67d7.up.railway.app` resolves. The certificate hostname must match `BACKEND_HOST`; `https://<IP>` will fail certificate validation.
 
 1. Set `ENABLE_WIFI_MODE 1` in `config.h`.
-2. In `secrets.h`, set `BACKEND_USE_HTTPS 1`, `BACKEND_HOST` to the certificate hostname (no `https://`, no IP), `BACKEND_PORT 443`, and `DEVICE_TOKEN` to the server's `SURAKSHA_DEVICE_TOKEN`. For Railway use `<service>.up.railway.app`; for Oracle use your DNS name. The token must be at least 32 characters and must not start with `change_me` or `PASTE_`; the backend rejects short or placeholder tokens.
-3. The firmware validates the Let's Encrypt certificate chain using `cloud_root_ca.h`; it never calls `setInsecure()`. It also waits for NTP time because TLS checks certificate dates.
-4. Telemetry posts to `https://<host>/api/v1/device/telemetry` with `X-Device-Token`. Buzzer commands poll the token-protected device command path. Caddy's production config exempts only `/api/v1/device/telemetry` and `/api/v1/device/commands*` from Basic auth; the dashboard and all read endpoints stay behind the login.
-5. See [`deploy/oracle-cloud/README.md`](deploy/oracle-cloud/README.md) Section 13 for the server token setup and Windows flashing steps.
+2. In `secrets.h`, set `BACKEND_USE_HTTPS 1`, `BACKEND_HOST` to the Railway hostname `backend-production-2bab67d7.up.railway.app` (no `https://`, no path), `BACKEND_PORT 443`, and `DEVICE_TOKEN` to the same value as the backend's `SURAKSHA_DEVICE_TOKEN`. Do not paste the token into any tracked file or chat. For Oracle, use your DNS name instead. The token must be at least 32 characters and must not start with `change_me` or `PASTE_`; the backend rejects short or placeholder tokens.
+3. The firmware validates the public certificate chain using `cloud_root_ca.h`; it never calls `setInsecure()`. It also waits for NTP time because TLS checks certificate dates.
+4. Telemetry posts to `https://<host>/api/v1/device/telemetry` with `X-Device-Token`. Buzzer commands poll the token-protected device command path. On Railway, the backend enforces the device token on those routes and leaves only read-only GETs public. On Oracle, Caddy additionally exempts only `/api/v1/device/telemetry` and `/api/v1/device/commands*` from Basic auth; the dashboard and all other endpoints stay behind the login.
+5. See [`deploy/oracle-cloud/README.md`](deploy/oracle-cloud/README.md) Section 13 for the optional Oracle token setup and Windows flashing steps.
 
 USB serial keeps working when Wi-Fi is enabled. If Wi-Fi drops, the firmware retries and continues USB telemetry.
 
 ## Buzzer Mute / Unmute
 
-- Dashboard buttons send `MUTE` / `UNMUTE` through the backend.
+- The JavaFX dashboard buttons send `MUTE` / `UNMUTE` through the backend (this action needs the dashboard login). The public web dashboard is read-only and has no buzzer controls.
 - USB mode: newline-terminated commands are written to the open serial port; telemetry confirms the applied state.
 - Wi-Fi mode: the ESP32 polls `/api/v1/device/commands` and posts an acknowledgement to `/api/v1/device/commands/{id}/ack`. In cloud HTTPS mode those requests also carry the device token.
 - Mute only silences the buzzer; sensing and fall detection continue.
@@ -248,12 +256,12 @@ SURAKSHA_TWILIO_FROM_NUMBER=+10000000000
 
 ## Run in Eclipse
 
-The JavaFX dashboard has its own run configuration and sends the same dashboard login as the web dashboard. Docker runs the separate web dashboard only.
+The JavaFX dashboard has its own run configuration and uses the backend dashboard login for its API calls. The public web dashboard does not require or send a login for reads. Docker runs the separate web dashboard only.
 
 1. Import the parent Maven project (`pom.xml`) as an Existing Maven Project.
 2. Use JDK 21 for both projects.
-3. Backend: run `com.surakshax.backend.SurakshaBackendApplication` with environment variables `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `SURAKSHA_DASHBOARD_USER`, `SURAKSHA_DASHBOARD_PASSWORD` (see `.env.example`). The password must be at least 12 characters and not a `change_me` placeholder, or startup fails. It listens on port 8080.
-4. Dashboard: run `com.surakshax.dashboard.SurakshaDashboardApp` (JavaFX) with the same `SURAKSHA_DASHBOARD_USER` and `SURAKSHA_DASHBOARD_PASSWORD` environment variables, which it sends as HTTP Basic auth. If needed, add VM options:
+3. Backend: run `com.surakshax.backend.SurakshaBackendApplication` with environment variables `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` (see `.env.example`). `SURAKSHA_DASHBOARD_USER` and `SURAKSHA_DASHBOARD_PASSWORD` are optional for public reads; set both to unlock operator actions. If only one is set, or the password is shorter than 12 characters or a `change_me` placeholder, startup fails. It listens on port 8080.
+4. Dashboard: run `com.surakshax.dashboard.SurakshaDashboardApp` (JavaFX) with the same `SURAKSHA_DASHBOARD_USER` and `SURAKSHA_DASHBOARD_PASSWORD` environment variables, which it sends as HTTP Basic auth for API calls. If needed, add VM options:
    `--module-path <javafx-sdk>/lib --add-modules javafx.controls,javafx.fxml`
    or run `mvn -pl suraksha-dashboard javafx:run`.
 5. Optional: set `SURAKSHA_BACKEND_URL=http://localhost:8080` if the backend uses another host/port.
@@ -265,30 +273,29 @@ The JavaFX dashboard has its own run configuration and sends the same dashboard 
 3. Use the firmware rotation demo (`T`) to verify the buzzer only; it never sends SMS.
 4. Only after verifying the flow, set `DRY_RUN=false` with a test/verified recipient.
 
-## GitHub and CI
+## GitHub, CI and Pages
 
+- This folder is the Git repository for <https://github.com/kyashmitha12-blip/SURAKSHA-X>, branch `main`. Do not create a second repository.
 - `.github/workflows/ci.yml` runs backend tests with the H2 test profile (no MySQL), the React production build, and `docker compose config --quiet`.
+- `.github/workflows/pages.yml` builds the React dashboard with `VITE_BASE_PATH=/SURAKSHA-X/` and `VITE_API_BASE_URL=${{ vars.RAILWAY_API_URL }}`, then publishes it to GitHub Pages at <https://kyashmitha12-blip.github.io/SURAKSHA-X/>. It runs on every push to `main` (and by manual dispatch). The repository variable `RAILWAY_API_URL` is set to <https://backend-production-2bab67d7.up.railway.app>.
+- Railway deploys the backend and MySQL from the same repository/branch, so a push to `main` updates both the Pages dashboard and the backend.
 - `.gitignore` excludes `.env`, `firmware/esp32_suraksha_x/config.h`, `firmware/esp32_suraksha_x/secrets.h`, build output, `node_modules`, `dist`, and key/keystore files.
-- This folder currently has **no `.git` directory and no remote**. Do not run `git add .` until you confirm `config.h`/`.env` are ignored and `git status` shows no secrets. To publish:
+- Before any broad `git add`, run `git status` and confirm `config.h`, `secrets.h` and `.env` are not staged. Never commit dashboard passwords, Wi-Fi credentials or the device token.
 
 ```powershell
-git init -b main
-git add .
 git status --short
-git commit -m "Prepare SURAKSHA-X for GitHub"
-git remote add origin https://github.com/<your-account>/<your-repo>.git
-git push -u origin main
+git add README.md
+git commit -m "Update README for the deployed setup"
+git push origin main
 ```
-
-Replace the remote with your own SURAKSHA-X repository. If a repository already exists, do not create a second one; add the correct remote and review `git status` before pushing.
 
 ## Quick troubleshooting
 
-- **API OFFLINE at localhost:3000:** run `docker compose ps`, `docker compose logs backend`, and `curl.exe -u <dashboard-user>:<dashboard-password> http://localhost:3000/api/v1/safety/snapshot`. The dashboard now names the failing path; HTTP 401 means the backend is up but the login is missing or wrong.
+- **API OFFLINE at localhost:3000:** run `docker compose ps`, `docker compose logs backend`, and `curl.exe http://localhost:3000/api/v1/safety/snapshot`. Reads are public, so this should return JSON without credentials; a 401 here means the deployed backend still predates the public-read change. A 401 from an action route (buzzer, acknowledge, thresholds, simulation, serial) means the dashboard login is missing or wrong.
 - **Port 8080 in use:** stop the Eclipse/JavaFX backend or the Docker backend; do not run both.
 - **Telemetry stale:** check the ESP32 Serial Monitor, same hotspot/LAN, Windows Firewall TCP 8080 and `BACKEND_HOST`; the dashboard shows the last reading age.
 - **Tunnel shows "Tunnel sign-in expired":** expected with `--allowed-mail` Quick Tunnels until upstream issue #1752 is fixed; use Oracle Always Free, a named tunnel with Access, or Tailscale Serve.
-- **Public URL changed:** Quick Tunnel URLs are ephemeral; only a named tunnel or the Oracle deployment is stable.
+- **Public URL changed:** Quick Tunnel URLs are ephemeral. The stable public setup is the GitHub Pages dashboard + Railway backend above; a named tunnel or the Oracle VM are alternatives.
 
 ## Tests
 
