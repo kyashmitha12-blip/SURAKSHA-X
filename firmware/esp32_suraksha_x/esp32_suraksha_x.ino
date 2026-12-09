@@ -619,7 +619,32 @@ void runFallSelfTest(uint32_t now) {
   if (latched) {
     Serial.print("SELF TEST PASSED: sequence latched as ");
     Serial.println(fallIncidentId);
-    Serial.println("SELF TEST: clearing simulated alert; device stays MONITORING.");
+
+    // Exercise the local alert outputs while the loop is blocked, so no
+    // ALERT_LATCHED telemetry can be built and nothing reaches the backend.
+    Serial.println("SELF TEST: exercising buzzer pattern and test screen for ~1.5 s.");
+    const bool savedMuted = buzzerMuted;
+    buzzerMuted = false;
+    if (oledOK) {
+      display.clearDisplay();
+      display.setTextSize(1);
+      display.setTextColor(SSD1306_WHITE);
+      display.setCursor(0, 0);
+      display.println("SURAKSHA-X SELF TEST");
+      display.println();
+      display.println("SIMULATED FALL");
+      display.println("BUZZER + OLED TEST");
+      display.println("NOT A REAL ALERT");
+      display.display();
+    }
+    for (uint32_t t = 0; t < 1500; t += 20) {
+      updateBuzzer(t);
+      delay(20);
+    }
+    digitalWrite(BUZZER_PIN, LOW);
+    buzzerMuted = savedMuted;
+    lastDisplayMs = 0;
+    Serial.println("SELF TEST: buzzer stopped; nothing was sent to the backend.");
   } else {
     Serial.println("SELF TEST FAILED: sequence did not reach ALERT_LATCHED.");
   }

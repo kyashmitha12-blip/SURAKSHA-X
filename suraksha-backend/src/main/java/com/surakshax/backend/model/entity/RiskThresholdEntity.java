@@ -74,8 +74,10 @@ public class RiskThresholdEntity {
     @Column(name = "inactivity_warning_seconds", nullable = false)
     private int inactivityWarningSeconds = 20;
 
+    // HTTPS telemetry on the ESP32 can take 10-15 s per POST (TLS handshake),
+    // so a 10 s watchdog flapped a healthy device to DISCONNECTED.
     @Column(name = "sensor_timeout_seconds", nullable = false)
-    private int sensorTimeoutSeconds = 10;
+    private int sensorTimeoutSeconds = 30;
 
     @Column(name = "alert_cooldown_seconds", nullable = false)
     private int alertCooldownSeconds = 30;

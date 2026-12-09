@@ -49,6 +49,11 @@ public class ThresholdDefaultsMigration implements ApplicationRunner {
             t.setHumidityHighClear(77.0);
             changed = true;
         }
+        // Legacy 10 s watchdog is shorter than the ESP32's TLS POST cadence.
+        if (t.getSensorTimeoutSeconds() == 10) {
+            t.setSensorTimeoutSeconds(30);
+            changed = true;
+        }
 
         // These legacy metrics are no longer used for alerting; keep them neutral.
         if (t.getTempCriticalC() != 0.0) {

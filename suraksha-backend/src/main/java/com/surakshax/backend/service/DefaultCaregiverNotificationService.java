@@ -22,6 +22,9 @@ public class DefaultCaregiverNotificationService implements CaregiverNotificatio
 
     private static final Logger log = LoggerFactory.getLogger(DefaultCaregiverNotificationService.class);
     private static final String TWILIO_API_BASE = "https://api.twilio.com/2010-04-01/Accounts/";
+    // SMS delivery is restricted to the single approved caregiver number. Any
+    // other configured recipient is treated as NOT_CONFIGURED rather than sent.
+    private static final String ALLOWED_RECIPIENT_DIGITS = "9498476149";
 
     private final NotificationLogRepository notificationLogRepository;
     private final String provider;
@@ -98,6 +101,11 @@ public class DefaultCaregiverNotificationService implements CaregiverNotificatio
         if (!missing.isEmpty()) {
             return persistNotConfigured(entry, alert,
                     "Twilio SMS is not configured. Missing environment variables: " + String.join(", ", missing));
+        }
+
+        if (!isAllowedRecipient(recipient)) {
+            return persistNotConfigured(entry, alert,
+                    "Configured caregiver recipient is not the approved fall-alert number; SMS suppressed.");
         }
 
         if (dryRun) {
@@ -189,6 +197,11 @@ public class DefaultCaregiverNotificationService implements CaregiverNotificatio
             return null;
         }
         return String.format(format, value);
+    }
+
+    private boolean isAllowedRecipient(String candidate) {
+        String digits = candidate.replaceAll("[^0-9]", "");
+        return digits.endsWith(ALLOWED_RECIPIENT_DIGITS);
     }
 
     private String lastDigits(String number) {

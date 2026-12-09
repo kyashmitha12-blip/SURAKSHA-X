@@ -22,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "suraksha.notify.provider=TWILIO",
         "suraksha.notify.dry-run=true",
-        "suraksha.notify.recipient=+10000000000",
+        "suraksha.notify.recipient=+919498476149",
         "suraksha.notify.twilio.account-sid=ACtest",
         "suraksha.notify.twilio.auth-token=test-token",
         "suraksha.notify.twilio.from-number=+10000000001"
@@ -90,6 +90,6 @@ class FallIncidentNotificationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("DRY_RUN"))
                 .andExpect(jsonPath("$.provider").value("TWILIO"))
-                .andExpect(jsonPath("$.recipientMasked").value("****0000"));
+                .andExpect(jsonPath("$.recipientMasked").value("****6149"));
     }
 }
