@@ -41,6 +41,9 @@
 #if ENABLE_WIFI_MODE
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/task.h>
 #if BACKEND_USE_HTTPS
 #include <WiFiClientSecure.h>
 #include <time.h>
@@ -81,7 +84,8 @@ const float TEMP_6050_OFFSET = 36.53f;
 
 // ---------------- SAMPLING AND FALL-TUNING PARAMETERS ----------------
 const uint32_t DHT_INTERVAL_MS = 2000;
-const uint32_t MPU_INTERVAL_MS = 20;
+// 100 Hz sampling keeps brief impact peaks inside the fall detector's view.
+const uint32_t MPU_INTERVAL_MS = 10;
 const uint32_t DISPLAY_INTERVAL_MS = 1000;
 
 const float IMPACT_THRESHOLD_G = 2.5f;
@@ -134,7 +138,8 @@ uint32_t lastSerialReportMs = 0;
 
 // Buzzer mute is intentionally separate from alert state: it silences output
 // without stopping sensing or fall detection, and re-arms when alerts clear.
-bool buzzerMuted = false;
+// volatile: written by the Wi-Fi task, read by the sensing loop.
+volatile bool buzzerMuted = false;
 
 // Incident identity for the latched fall. The backend uses this to send one
 // SMS per incident only. A new incident ID is generated after a clear/re-latch.
@@ -489,7 +494,9 @@ void updateFallDetector(uint32_t now) {
       fallSequenceStartMs = now;
       inactivityTimerRunning = false;
       fallStage = FALL_WAIT_ORIENTATION;
-      Serial.println("FALL CHECK: impact detected; checking orientation.");
+      Serial.print("FALL CHECK: impact detected at ");
+      Serial.print(accelG, 2);
+      Serial.println(" g; checking orientation.");
     }
     return;
   }
@@ -497,7 +504,9 @@ void updateFallDetector(uint32_t now) {
   if (fallStage == FALL_WAIT_ORIENTATION) {
     if ((uint32_t)(now - fallSequenceStartMs) > ORIENTATION_DEADLINE_MS) {
       fallStage = FALL_MONITORING;
-      Serial.println("FALL CHECK: no posture change; continuing monitoring.");
+      Serial.print("FALL CHECK: no posture change within ");
+      Serial.print(ORIENTATION_DEADLINE_MS);
+      Serial.println(" ms; continuing monitoring.");
       return;
     }
 
@@ -513,7 +522,9 @@ void updateFallDetector(uint32_t now) {
         fallStage = FALL_WAIT_INACTIVITY;
         Serial.print("FALL CHECK: orientation changed by ");
         Serial.print(angle, 1);
-        Serial.println(" degrees; checking inactivity.");
+        Serial.print(" degrees after ");
+        Serial.print((uint32_t)(now - fallSequenceStartMs));
+        Serial.println(" ms; checking stillness.");
       }
     }
     return;
@@ -523,7 +534,9 @@ void updateFallDetector(uint32_t now) {
     if ((uint32_t)(now - orientationDetectedMs) > FALL_SEQUENCE_TIMEOUT_MS) {
       fallStage = FALL_MONITORING;
       inactivityTimerRunning = false;
-      Serial.println("FALL CHECK: inactivity not confirmed; monitoring resumed.");
+      Serial.print("FALL CHECK: stillness not confirmed within ");
+      Serial.print(FALL_SEQUENCE_TIMEOUT_MS);
+      Serial.println(" ms; monitoring resumed.");
       return;
     }
 
@@ -535,18 +548,94 @@ void updateFallDetector(uint32_t now) {
       if (!inactivityTimerRunning) {
         inactivityStartMs = now;
         inactivityTimerRunning = true;
+        Serial.print("FALL CHECK: stillness timer started (accel ");
+        Serial.print(accelG, 2);
+        Serial.print(" g, gyro ");
+        Serial.print(gyroMagnitude, 2);
+        Serial.println(" rad/s).");
       } else if ((uint32_t)(now - inactivityStartMs) >= INACTIVITY_CONFIRM_MS) {
         fallAlertLatched = true;
         fallStage = FALL_MONITORING;
         fallIncidentId = String("FALL-") + DEVICE_ID + "-" + String(now);
         Serial.print("FALL ALERT: incident ");
         Serial.print(fallIncidentId);
-        Serial.println(" latched (impact, posture change, inactivity).");
+        Serial.println(" latched (impact, posture change, stillness).");
       }
     } else {
+      if (inactivityTimerRunning) {
+        Serial.println("FALL CHECK: stillness interrupted; timer reset.");
+      }
       inactivityTimerRunning = false;
     }
   }
+}
+
+// Runs the real detector state machine with synthetic samples. No motion is
+// needed; the simulated alert is cleared before returning so nothing is
+// reported to the backend and the buzzer stays quiet.
+void runFallSelfTest(uint32_t now) {
+  if (fallAlertLatched) {
+    Serial.println("SELF TEST: refused; a fall alert is latched. Send R first.");
+    return;
+  }
+  if (fallStage != FALL_MONITORING) {
+    Serial.println("SELF TEST: refused; detector is mid-sequence. Send R first.");
+    return;
+  }
+
+  const MpuReading saved = mpuReading;
+  Serial.println("SELF TEST: synthetic fall sequence (no motion required).");
+
+  MpuReading r = {0.0f, 0.0f, GRAVITY_MS2, 0.0f, 0.0f, 0.0f, NAN};
+  for (uint32_t t = now; t < now + 400; t += 20) {
+    mpuReading = r;
+    updateFallDetector(t);
+  }
+
+  const uint32_t impactMs = now + 500;
+  r.ax = 0.0f;
+  r.ay = 0.0f;
+  r.az = 3.2f * GRAVITY_MS2;
+  mpuReading = r;
+  updateFallDetector(impactMs);
+
+  const uint32_t orientMs = impactMs + 100;
+  r.ax = GRAVITY_MS2;
+  r.ay = 0.0f;
+  r.az = 0.0f;
+  mpuReading = r;
+  updateFallDetector(orientMs);
+
+  bool latched = false;
+  for (uint32_t t = orientMs + 100; t <= orientMs + 2000; t += 100) {
+    mpuReading = r;
+    updateFallDetector(t);
+    if (fallAlertLatched) {
+      latched = true;
+      break;
+    }
+  }
+
+  if (latched) {
+    Serial.print("SELF TEST PASSED: sequence latched as ");
+    Serial.println(fallIncidentId);
+    Serial.println("SELF TEST: clearing simulated alert; device stays MONITORING.");
+  } else {
+    Serial.println("SELF TEST FAILED: sequence did not reach ALERT_LATCHED.");
+  }
+
+  fallAlertLatched = false;
+  fallIncidentId = "";
+  fallStage = FALL_MONITORING;
+  inactivityTimerRunning = false;
+  orientationDetectedMs = 0;
+  inactivityStartMs = 0;
+  fallSequenceStartMs = 0;
+  mpuReading = saved;
+  accelerationMagnitude = sqrtf(saved.ax * saved.ax + saved.ay * saved.ay +
+                                 saved.az * saved.az);
+  gyroMagnitude = sqrtf(saved.gx * saved.gx + saved.gy * saved.gy +
+                        saved.gz * saved.gz);
 }
 
 void readMPUIfDue(uint32_t now) {
@@ -663,7 +752,8 @@ void applyBuzzerAction(const String &action, const char *source) {
 // ---------------- SERIAL COMMANDS ----------------
 void printHelp() {
   Serial.println("Commands: MUTE / UNMUTE (newline), E=env test, F=fall test,");
-  Serial.println("          C=combined test, T=rotation demo, X=stop test, R=clear alert.");
+  Serial.println("          C=combined test, T=rotation demo, V=fall sequence self-test,");
+  Serial.println("          X=stop test, R=clear alert.");
 }
 
 void handleSerialLine(String line, uint32_t now) {
@@ -716,6 +806,10 @@ void handleSerialLine(String line, uint32_t now) {
         Serial.println("ROTATION TEST not armed. Hold the MPU still, then send T again.");
       }
       break;
+    case 'V':
+    case 'v':
+      runFallSelfTest(now);
+      break;
     case 'X':
     case 'x':
       buzzerTestMode = BUZZER_TEST_NONE;
@@ -745,7 +839,8 @@ String serialLineBuffer = "";
 bool isSingleCharCommand(char c) {
   switch (c) {
     case 'E': case 'e': case 'F': case 'f': case 'C': case 'c':
-    case 'T': case 't': case 'X': case 'x': case 'R': case 'r': case '?':
+    case 'T': case 't': case 'V': case 'v': case 'X': case 'x':
+    case 'R': case 'r': case '?':
       return true;
     default:
       return false;
@@ -922,6 +1017,11 @@ void printSerialReport(uint32_t now) {
 bool wifiConnected = false;
 uint32_t lastWifiAttemptMs = 0;
 uint32_t lastWifiPollMs = 0;
+
+// Hand-off between the sensing loop (core 1) and the network task (core 0).
+// Only the newest JSON is kept so a slow HTTPS POST never stalls sampling.
+QueueHandle_t telemetryQueue = nullptr;
+const size_t TELEMETRY_JSON_MAX = 768;
 
 #if BACKEND_USE_HTTPS
 WiFiClientSecure tlsClient;
@@ -1117,6 +1217,39 @@ void pollWifiCommand(uint32_t now) {
   }
   http.end();
 }
+
+void enqueueTelemetry(const String &json) {
+  if (telemetryQueue == nullptr) return;
+  if (json.length() >= TELEMETRY_JSON_MAX) {
+    Serial.println("WiFi: telemetry JSON too large; sample skipped.");
+    return;
+  }
+  char buf[TELEMETRY_JSON_MAX];
+  strncpy(buf, json.c_str(), sizeof(buf));
+  if (xQueueOverwrite(telemetryQueue, buf) != pdTRUE) {
+    Serial.println("WiFi: telemetry hand-off failed; sample skipped.");
+  }
+}
+
+// All blocking network work runs here on core 0 so TLS handshakes and command
+// polling cannot interrupt the 100 Hz MPU sampling on core 1.
+void wifiTask(void *) {
+  connectWifi();
+  lastWifiAttemptMs = millis();
+  for (;;) {
+    const uint32_t now = millis();
+    ensureWifi(now);
+#if BACKEND_USE_HTTPS
+    ensureClock(now);
+#endif
+    char buf[TELEMETRY_JSON_MAX];
+    if (xQueueReceive(telemetryQueue, buf, 0) == pdTRUE) {
+      postTelemetry(String(buf));
+    }
+    pollWifiCommand(millis());
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+}
 #else
 void ensureWifi(uint32_t) {}
 void pollWifiCommand(uint32_t) {}
@@ -1137,8 +1270,11 @@ void setup() {
   printHelp();
 
   Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
-  Wire.setClock(100000);
-  Serial.println("I2C: STARTED (SDA=21, SCL=22)");
+  // 400 kHz keeps the 1 Hz OLED refresh to ~20 ms instead of ~100 ms, so the
+  // MPU sampler loses far fewer impact samples. SSD1306 and MPU-6500/6050
+  // both support Fast Mode.
+  Wire.setClock(400000);
+  Serial.println("I2C: STARTED (SDA=21, SCL=22, 400 kHz)");
 
   dht.begin();
   Serial.println("DHT22: INITIALIZED (ambient air only)");
@@ -1156,8 +1292,14 @@ void setup() {
   tlsClient.setCACert(SURAKSHA_CLOUD_ROOT_CA);
   lastClockAttemptMs = millis() - 5000;
 #endif
-  connectWifi();
-  lastWifiAttemptMs = millis();
+  telemetryQueue = xQueueCreate(1, TELEMETRY_JSON_MAX);
+  if (telemetryQueue == nullptr) {
+    Serial.println("WiFi: telemetry queue allocation failed; cloud telemetry disabled.");
+  } else if (xTaskCreatePinnedToCore(wifiTask, "wifi", 12288, nullptr, 1, nullptr, 0) != pdPASS) {
+    Serial.println("WiFi: network task creation failed; cloud telemetry disabled.");
+  } else {
+    Serial.println("WiFi: network task started on core 0; sensing stays on core 1.");
+  }
 #else
   Serial.println("WiFi: disabled (USB serial telemetry only).");
 #endif
@@ -1179,20 +1321,12 @@ void loop() {
   readMPUIfDue(now);
   updateBuzzer(now);
 
-#if ENABLE_WIFI_MODE
-  ensureWifi(now);
-#if BACKEND_USE_HTTPS
-  ensureClock(now);
-#endif
-  pollWifiCommand(now);
-#endif
-
   if ((uint32_t)(now - lastTelemetryMs) >= TELEMETRY_INTERVAL_MS) {
     lastTelemetryMs = now;
     const String json = buildTelemetryJson();
     Serial.println(json);
 #if ENABLE_WIFI_MODE
-    postTelemetry(json);
+    enqueueTelemetry(json);
 #endif
   }
 
